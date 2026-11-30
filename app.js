@@ -12,7 +12,7 @@
 // Nello stesso archivio stanno altri due tipi di record (vedi "Oggi"), che
 // viaggiano come i ricordi:
 //   { id: 'giornata-AAAA-MM-GG', tipo: 'giornata', data, stella: true,
-//     scelte: { Hobby: ['Musical'], 'Come sto': { Energia: 6 }, Sigarette: { Sigarette: 3 } },
+//     scelte: { Hobby: ['Musical'], 'Come sto': { Energia: 6 }, 'Caffè': { 'Caffè': 3 } },
 //     foto: [], creato, modificato }
 //   { id: 'impostazioni-gruppi', tipo: 'gruppi', gruppi: [{ nome, tipo, opzioni: [...], estremi }],
 //     offerti: [...], collegamenti: { Scatti: { gruppo, voce } }, foto: [], creato, modificato }
@@ -515,7 +515,7 @@ async function salvaModulo() {
 // Un gruppo può essere di tre tipi:
 //   - a scelte (senza `tipo`): nel giorno è un elenco delle opzioni scelte;
 //   - 'scala': ogni opzione ha un valore da 1 a 9 e in `estremi` cosa vogliono dire 1 e 9;
-//   - 'conteggio': ogni opzione è un numero (sigarette, unità di alcol...).
+//   - 'conteggio': ogni opzione è un numero (caffè, bicchieri d'acqua...).
 // Per gli ultimi due nel giorno c'è { opzione: numero }.
 // ---------------------------------------------------------------------------
 
@@ -523,7 +523,7 @@ const GRUPPO_UMORE = 'Umore';
 // 5 è una giornata come al solito; 1 e 9 sono rari, tra le peggiori e le migliori.
 const SCALA = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 // Ogni gruppo di voti ha la sua scala: `minimo` e `massimo` (da 1 a 9 se non ci sono) e, se
-// lo si sceglie, `normale`, il numero che vuol dire "come al solito" (la Libido da -1 a 2,
+// lo si sceglie, `normale`, il numero che vuol dire "come al solito" (una voglia da -1 a 2,
 // normale 0). Senza normale la scala è dritta: il minimo vale 1, il massimo 9 e il resto in
 // proporzione (da 1 a 4: 1 → 1, 2 → 3,7, 3 → 6,3, 4 → 9); "come al solito" è il numero di
 // mezzo, se c'è (sulle scale pari no). Anche un oggetto con questi campi fa da scala (SCALA_BASE).
@@ -539,7 +539,6 @@ function normaleDi(scala) {
   return Number.isInteger(mezzo) ? mezzo : undefined;
 }
 const scalaDi = (scala) => Array.from({ length: massimoDi(scala) - minimoDi(scala) + 1 }, (_, i) => minimoDi(scala) + i);
-const eScalaBase = (scala) => minimoDi(scala) === 1 && massimoDi(scala) === 9 && normaleDi(scala) === 5;
 // "−1", "+2" sulle scale che vanno sotto lo zero; altrimenti il numero com'è.
 const scriviSuScala = (n, scala) => (minimoDi(scala) < 0 && n > 0 ? '+' : '') + numeroLeggibile(Math.round(n * 10) / 10).replace('-', '−');
 // Come si legge un voto di un gruppo: rispetto al suo normale, così sotto il normale è negativo
@@ -557,7 +556,7 @@ const descriviScala = (scala) => `da ${scriviSuScala(minimoDi(scala), scala)} a 
   + (scala.contrario ? ', al contrario' : '');
 
 // Un voto riportato da 1 a 9, per benessere e colori: il minimo vale 1 e il massimo 9. Con un
-// normale scelto, quello vale 5 e il resto va in proporzione da ciascuna parte (Libido: -1 → 1,
+// normale scelto, quello vale 5 e il resto va in proporzione da ciascuna parte (da -1 a 2: -1 → 1,
 // 0 → 5, 1 → 7, 2 → 9); senza, in proporzione su tutta la scala.
 // Una scala `contrario` (Ansia da 0 a 3: più è alta, peggio è) si legge rovesciata: 0 → 5, 3 → 1.
 function suNove(n, scala) {
@@ -633,7 +632,7 @@ function sezioneDi(gruppo) {
 }
 
 // Un gruppo può stare dentro un altro (`dentro`: il suo nome), per esempio dei conteggi dentro
-// Vizi: si vede nel riquadro dell'altro, ma nei dati resta un gruppo a sé. Un livello solo: se
+// Abitudini: si vede nel riquadro dell'altro, ma nei dati resta un gruppo a sé. Un livello solo: se
 // l'altro non c'è più, o sta a sua volta dentro un gruppo, torna a stare da solo.
 function genitoreDi(gruppo) {
   if (!gruppo.dentro || gruppo.dentro === gruppo.nome) return null;
@@ -642,8 +641,8 @@ function genitoreDi(gruppo) {
 
 const figliDi = (gruppo) => gruppiAttuali().filter((f) => genitoreDi(f) && genitoreDi(f).nome === gruppo.nome);
 
-// Un gruppo dentro un altro con una voce sola che si chiama come lui (Libido dentro Attività
-// sessuale, Alcool dentro Vizi) si mostra e si cambia come una voce dell'altro: nei dati resta
+// Un gruppo dentro un altro con una voce sola che si chiama come lui (Caffè dentro
+// Abitudini) si mostra e si cambia come una voce dell'altro: nei dati resta
 // un gruppo solo perché ha un tipo o una scala diversi.
 const eVoceDentro = (gruppo) => !!gruppo.tipo && gruppo.opzioni.length === 1 && gruppo.opzioni[0] === gruppo.nome && !!genitoreDi(gruppo);
 
@@ -832,16 +831,19 @@ function scelteDelGiorno(data) {
   return scelte;
 }
 
-// "Hobby: Musical · Come sto: Energia 6, Serenità 4 · Sigarette: 3"
+// "Hobby: Musical · Come sto: Energia 6, Serenità 4 · Caffè: 3"
 function testoScelte(scelte) {
   return Object.entries(scelte).map(([nome, segnato]) => {
     const gruppo = gruppoChiamato(nome, segnato);
     const titolo = nomeMostrato(gruppo);
     // Uno slider appena convertito mostra le parole scelte prima (vedi disegnaScale).
     if (!gruppo.tipo || (Array.isArray(segnato) && gruppo.tipo === 'scala')) return `${titolo}: ${segnato.join(', ')}`;
+    // I voti si leggono come nelle caselle: con la loro parola, o rispetto al normale.
+    const scritto = (voce, n) => (gruppo.tipo === 'scala' && !eNumero(gruppo, voce)
+      ? paroleDi(gruppo, voce)[n - minimoDi(gruppo)] || mostraSuScala(n, gruppo) : numeroLeggibile(n));
     const valori = Object.entries(valoriDi(gruppo, segnato));
-    if (valori.length === 1 && valori[0][0] === nome) return `${titolo}: ${numeroLeggibile(valori[0][1])}`;
-    return `${titolo}: ${valori.map(([voce, n]) => `${voce} ${numeroLeggibile(n)}`).join(', ')}`;
+    if (valori.length === 1 && valori[0][0] === nome) return `${titolo}: ${scritto(...valori[0])}`;
+    return `${titolo}: ${valori.map(([voce, n]) => `${voce} ${scritto(voce, n)}`).join(', ')}`;
   }).join(' · ');
 }
 
@@ -1157,6 +1159,9 @@ function apriRicordiCollegati(data, ricordi) {
   else vaiAlGiorno(data);
 }
 
+// La freccetta (in style.css) che guarda in giù, o in su quando la cosa è aperta
+const classeFreccetta = (aperto) => 'freccetta' + (aperto ? ' su' : '');
+
 function apriOChiudi(insieme, nome) {
   if (insieme.has(nome)) insieme.delete(nome);
   else insieme.add(nome);
@@ -1217,8 +1222,8 @@ function disegnaAggiungi(gruppo) {
 function disegnaGruppo(data, gruppo, scelte, figli = []) {
   // Le scelte da chiuse stanno su una riga; slider e conteggi sono sempre aperti (li chiude la sezione).
   const aperto = modificaGruppi || gruppiAperti.has(gruppo.nome) || !!gruppo.tipo;
-  const freccia = el('button', { type: 'button', className: 'btn-testo gruppo-freccia', textContent: aperto ? '▴' : '▾', ariaLabel: 'Mostra o nascondi le opzioni', onclick: () => apriOChiudi(gruppiAperti, gruppo.nome) });
-  // Un gruppo che fa da voce dell'altro (Libido, Alcool) non ha titolo: è una riga come le voci.
+  const freccia = el('button', { type: 'button', className: classeFreccetta(aperto), ariaLabel: 'Mostra o nascondi le opzioni', onclick: () => apriOChiudi(gruppiAperti, gruppo.nome) });
+  // Un gruppo che fa da voce dell'altro non ha titolo: è una riga come le voci.
   if (eVoceDentro(gruppo) && modificaGruppi) return disegnaVoceDentroInModifica(gruppo);
   const testa = eVoceDentro(gruppo) ? '' : el('div', { className: 'gruppo-testa' }, titoloConIcona('h3', gruppo.nome, nomeMostrato(gruppo)));
   if (!modificaGruppi && !gruppo.tipo) testa.append(freccia);
@@ -1307,14 +1312,16 @@ function disegnaVociInModifica(gruppo) {
 
 // Un voto da 1 a 9: sopra il nome e il numero scelto, sotto nove caselle colorate dal rosso
 // (1) al verde (9). Toccare una casella la sceglie, toccare quella scelta la toglie; il numero
-// scelto prende il colore della sua casella. Finché non si tocca niente non è segnato (non
-// vale 5). Serve in Oggi e nei voti dell'archivio.
+// scelto prende il colore della sua casella. Serve in Oggi e nei voti dell'archivio.
 //   parole: le parole dei numeri, in ordine ('' dove non c'è): quella scelta compare accanto al nome
 //   scegli(n), togli(): chiamate al tocco
 //   apri(): se c'è, il valore non si cambia qui (viene dall'archivio, da `da`) e toccare apre
-//   scala: { minimo, massimo, normale } (da 1 a 9 se non si dice) (non segnato vale come il normale)
-function creaVoto({ nome, valore, parole, scegli, togli, apri, da = '', scala = SCALA_BASE }) {
-  const segnato = valore !== undefined && valore !== null; // 0 è un voto vero
+//   scala: { minimo, massimo, normale } (da 1 a 9 se non si dice)
+//   base: il numero che risulta scelto finché non se ne segna uno (in Oggi quello che vale zero
+//     punti); si vede soltanto, nei dati non si scrive. Senza, nessuna casella è scelta.
+function creaVoto({ nome, valore: segnatoQui, parole, scegli, togli, apri, da = '', scala = SCALA_BASE, base }) {
+  const valore = segnatoQui ?? base; // ?? e non ||: 0 è un voto vero
+  const segnato = valore !== undefined && valore !== null;
   const numeri = scalaDi(scala);
   // Con le parole, nelle caselle si leggono quelle (il numero dove una casella non ne ha), e il
   // voto scelto compare accanto al nome; senza, i numeri e la parola scelta accanto al nome.
@@ -1333,7 +1340,7 @@ function creaVoto({ nome, valore, parole, scegli, togli, apri, da = '', scala = 
       style: `--n: ${suNove(n, scala)}`,
       textContent: (conParole && parole[i]) || mostraSuScala(n, scala),
       ariaLabel: `${nome}: ${mostraSuScala(n, scala)}${parole[i] ? ' ' + parole[i] : ''}`,
-      onclick: apri || (() => (n === valore ? togli() : scegli(n))),
+      onclick: apri || (() => (n === segnatoQui ? togli() : scegli(n))),
     }))),
     !conParole && (parole[0] || parole[numeri.length - 1])
       ? el('div', { className: 'scala-estremi' }, el('span', { textContent: parole[0] }), el('span', { textContent: parole[numeri.length - 1] }))
@@ -1346,6 +1353,7 @@ function disegnaVoto(data, gruppo, voce, valore, post) {
     valore,
     parole: paroleDi(gruppo, voce),
     scala: gruppo,
+    base: normaleDi(gruppo),
     scegli: (n) => cambiaValori(data, gruppo, { [voce]: n }),
     togli: () => cambiaValori(data, gruppo, { [voce]: null }),
     // Il valore viene da una voce dell'archivio: si cambia da lì.
@@ -1383,22 +1391,12 @@ function disegnaScale(data, gruppo, scelte) {
   const valori = { ...valoriDi(gruppo, segnato) };
   for (const [voce, post] of daArchivio) valori[voce] = daNove(votoDi(post), gruppo);
   const voci = [...new Set([...gruppo.opzioni, ...Object.keys(valori)])];
-  const voti = voci.filter((v) => !eNumero(gruppo, v));
-  const vuoti = voti.filter((v) => !(v in valori));
   return el('div', { className: 'voci' },
     // Un gruppo appena diventato slider: nei giorni di prima resta cosa si era scelto.
     Array.isArray(segnato) && segnato.length ? el('p', { className: 'nota', textContent: 'Segnato prima: ' + segnato.join(', ') }) : '',
     ...voci.map((v) => (eNumero(gruppo, v)
       ? disegnaCasella(data, gruppo, v, valori[v])
       : disegnaVoto(data, gruppo, v, valori[v], daArchivio.get(v)))),
-    vuoti.length && voti.length > 1 && normaleDi(gruppo) !== undefined
-      ? el('button', {
-        type: 'button',
-        className: 'btn-secondario btn-come-al-solito',
-        textContent: `${vuoti.length === voti.length ? 'Tutto' : 'Gli altri'} come al solito (${mostraSuScala(normaleDi(gruppo), gruppo)})`,
-        onclick: () => cambiaValori(data, gruppo, Object.fromEntries(vuoti.map((v) => [v, normaleDi(gruppo)]))),
-      })
-      : '',
   );
 }
 
@@ -1444,7 +1442,7 @@ function disegnaSezione(data, nome, gruppiSezione, scelte, posizione) {
     titoloConIcona('h2', nome),
     modificaGruppi
       ? (nome !== SEZIONE_ALTRO ? el('button', { type: 'button', className: 'btn-testo', textContent: 'Togli sezione', onclick: () => togliSezione(nome) }) : '')
-      : el('span', { className: 'gruppo-freccia', textContent: aperta ? '▴' : '▾' }));
+      : el('span', { className: classeFreccetta(aperta) }));
   return el('section', {
     className: `sezione colore-${posizione % COLORI_GRUPPI}${aperta ? '' : ' chiusa'}`,
     onclick: (e) => {
@@ -1514,7 +1512,7 @@ function disegnaOggi() {
   // La freccia serve solo se le opzioni non stanno in una riga: lo si sa dopo averle disegnate.
   for (const gruppo of $('pagina-oggi').querySelectorAll('.gruppo-scelte.chiuso')) {
     const chips = gruppo.querySelector(':scope > .gruppo-corpo > .chips');
-    gruppo.querySelector(':scope > .gruppo-testa > .gruppo-freccia').hidden = chips.scrollHeight <= chips.clientHeight + 1;
+    gruppo.querySelector(':scope > .gruppo-testa > .freccetta').hidden = chips.scrollHeight <= chips.clientHeight + 1;
   }
 }
 
@@ -1524,10 +1522,9 @@ function disegnaOggi() {
 // La pagina che si apre per prima. Mostra un periodo che finisce ieri (oggi è ancora da
 // riempire): gli ultimi 7 giorni, e con un tocco gli ultimi 30 o l'anno; i riquadri restano
 // gli stessi. In cima il benessere (i punti del giorno rispetto al normale, vedi
-// benessereDi) con le sue colonne e, sotto, le righe dei gruppi che lo compongono; poi un
-// riquadro per ogni gruppo messo "a sé"; in fondo ricordi e giorni registrati. Dove sta ogni
-// gruppo si sceglie in Impostazioni (postoInHome). Regola: un riquadro c'è se risponde a una
-// domanda vera ("quanto mi muovo?"), quindi mai "in quanti giorni ho segnato X".
+// benessereDi) con le sue colonne; poi uno
+// scomparto per ogni sezione di Oggi, che si apre col tocco (vedi "Gli scomparti"); in fondo i
+// giorni registrati. In Impostazioni si sceglie cosa conta nel benessere e cosa è nascosto.
 // ---------------------------------------------------------------------------
 
 const NIENTE = 'Niente'; // un'opzione che vuol dire "non l'ho fatto": non conta come fatta
@@ -1620,9 +1617,9 @@ const scriviPunti = (p) => (p > 0 ? '+' : '') + numeroLeggibile(arrotonda(p)).re
 const colorePunti = (p) => Math.min(9, Math.max(1, 5 + p / 2));
 
 // Dove sta ogni gruppo nella Home, scelto in Impostazioni (`impostazioniGruppi.home`, per nome):
-// 'benessere' (righe nel riquadro del benessere, solo per i gruppi di voti), 'riquadro' (uno
-// suo) o 'nascosto'. Senza scelta i gruppi di voti stanno nel benessere, gli altri a sé.
-const POSTI_HOME = { benessere: 'Nel benessere', riquadro: 'A sé', nascosto: 'Nascosto' };
+// 'benessere' (conta nel benessere, solo per i gruppi di voti), 'riquadro' (solo nello scomparto
+// della sua sezione) o 'nascosto'. Senza scelta i gruppi di voti stanno nel benessere, gli altri sono visibili.
+const POSTI_HOME = { benessere: 'Nel benessere', riquadro: 'Visibile', nascosto: 'Nascosto' };
 function postiPossibili(gruppo) {
   return gruppo.tipo === 'scala' ? ['benessere', 'riquadro', 'nascosto'] : ['riquadro', 'nascosto'];
 }
@@ -1653,14 +1650,13 @@ function giorniDelPeriodo(periodo, fine) {
   return giorniTra(giorni ? indietro(fine, giorni - 1) : fine.slice(0, 4) + '-01-01', fine);
 }
 
-// Tutto quello che serve alla Home per dei giorni: per gruppo, i voti, i numeri, i conteggi e
+// Tutto quello che serve alla Home per dei giorni: per gruppo, i numeri, i conteggi e
 // le volte di ogni opzione; il benessere di ogni giorno; ricordi e giorni registrati.
 function statistiche(giorni) {
   const riassunti = giorni.map(riassuntoDelGiorno);
-  const s = { giorni, voti: new Map(), numeri: new Map(), conteggi: new Map(), volte: new Map() };
+  const s = { giorni, riassunti, numeri: new Map(), conteggi: new Map(), volte: new Map() };
   const aggiungi = (mappa, chiave, valori) => mappa.set(chiave, [...(mappa.get(chiave) || []), ...valori]);
   for (const r of riassunti) {
-    for (const [g, v] of r.voti) aggiungi(s.voti, g.nome, v.map(([, n]) => n));
     for (const [voce, n] of r.numeri) aggiungi(s.numeri, voce, [n]);
     for (const [g, n] of r.conteggi) s.conteggi.set(g.nome, (s.conteggi.get(g.nome) || 0) + n);
     const scelte = [...r.fatte.map(([g, o]) => [g.nome, o]), ...r.umori.map((o) => [GRUPPO_UMORE, o])];
@@ -1673,25 +1669,13 @@ function statistiche(giorni) {
   // uno in cui non si è segnato niente resta vuoto (undefined).
   s.benessere = riassunti.map((r, i) => benessereDi(r) ?? (giornataPiena(giornataDel(giorni[i])) ? 0 : undefined));
   const delPeriodo = posts.filter((p) => p.data >= giorni[0] && p.data <= giorni[giorni.length - 1]);
-  s.compilati = giorni.filter((d) => giornataPiena(giornataDel(d))).length; // i giorni con qualcosa segnato in Oggi
+  s.post = delPeriodo;
   s.registrati = giorni.filter((d) => giornataPiena(giornataDel(d)) || delPeriodo.some((p) => p.data === d)).length;
-  s.ricordi = delPeriodo.filter((p) => !p.raccolta).length;
-  s.archivio = delPeriodo.length - s.ricordi;
   s.belli = giorni.filter(giornataBella).length;
   return s;
 }
 const mediaSe = (valori) => (valori && valori.length ? media(valori) : undefined);
 
-// La media dei voti di un gruppo nel periodo. Come nel benessere, un voto non segnato in un giorno
-// in cui si è segnato qualcosa vale il normale (Salute: 0 = in salute), quindi la media è su tutti
-// quei giorni, non solo su quelli in cui il voto è stato toccato. Senza normale, solo i segnati.
-function mediaDelGruppo(s, gruppo) {
-  const segnati = s.voti.get(gruppo.nome) || [];
-  const zero = normaleDi(gruppo);
-  const quanti = s.compilati * gruppo.opzioni.filter((v) => !eNumero(gruppo, v)).length;
-  if (zero === undefined || quanti < segnati.length) return mediaSe(segnati);
-  return quanti ? (segnati.reduce((a, b) => a + b, 0) + zero * (quanti - segnati.length)) / quanti : undefined;
-}
 const benessereMedio = (s) => mediaSe(s.benessere.filter((v) => v !== undefined));
 
 // "↑ 0,4" rispetto al periodo prima; niente se prima non c'era.
@@ -1700,14 +1684,6 @@ function freccia(adesso, prima) {
   const d = arrotonda(adesso - prima);
   return d > 0 ? '↑ ' + numeroLeggibile(d) : d < 0 ? '↓ ' + numeroLeggibile(-d) : '=';
 }
-
-// Il nome con cui si mostrano i voti di un gruppo: un gruppo con un voto solo (Sonno, che ha
-// Ore dormite come numero e Riposo come voto) prende il nome e l'icona di quel voto.
-function nomeDeiVoti(gruppo) {
-  const voti = gruppo.opzioni.filter((v) => !eNumero(gruppo, v));
-  return voti.length === 1 ? voti[0] : nomeMostrato(gruppo);
-}
-const scalaScritta = (gruppo) => (eScalaBase(gruppo) ? '' : `da ${mostraSuScala(minimoDi(gruppo), gruppo)} a ${mostraSuScala(massimoDi(gruppo), gruppo)}`);
 
 // Un riquadro della Home: sopra l'icona e il nome, sotto il valore grande, e una nota piccola.
 //   voto: se il valore è un voto da 1 a 9, prende il suo colore (dal rosso al verde)
@@ -1766,12 +1742,179 @@ function colonneDelPeriodo(periodo, s) {
   }));
 }
 
-// Una riga nel riquadro del benessere: nome, valore colorato e freccia rispetto a prima.
-function rigaBenessere(icona, nome, valore, scritto, voto, prima) {
-  return el('div', { className: 'benessere-riga' },
-    el('span', { className: 'benessere-riga-nome', textContent: (icona ? icona + ' ' : '') + nome }),
-    el('strong', { className: voto ? 'tinta' : '', style: voto ? `--n: ${voto}; color: var(--tinta)` : '', textContent: scritto }),
-    el('span', { className: 'benessere-riga-freccia', textContent: freccia(valore, prima) }));
+// ---------------------------------------------------------------------------
+// Gli scomparti della Home
+//
+// Uno per sezione di Oggi; toccandolo si apre. Quello che mostra da chiuso dipende dalla sezione:
+//   Salute mentale: i punti dei suoi voti in percentuale del massimo, in media nel periodo
+//   una sezione di soli voti: in quanti giorni la somma dei punti è sopra lo zero
+//   le altre: i numeri (volte delle opzioni, totali dei conteggi); in Attività anche i ricordi
+// ---------------------------------------------------------------------------
+
+const SEZIONE_MENTE = 'Salute mentale';
+const SEZIONE_ATTIVITA = 'Attività';
+const scompartiAperti = new Set();
+
+const nGiorni = (n) => (n === 1 ? '1 giorno' : n + ' giorni');
+const somma = (numeri) => numeri.reduce((a, b) => a + b, 0);
+const totaleVolte = (s, gruppo) => somma([...(s.volte.get(gruppo.nome) || new Map()).values()]);
+
+// I voti di alcuni gruppi che valgono punti, ognuno col suo massimo e il giorno in cui è stato
+// segnato la prima volta (prima non esisteva, quindi non conta).
+function votiConPunti(gruppi) {
+  return gruppi.filter((g) => g.tipo === 'scala' && normaleDi(g) !== undefined).flatMap((gruppo) => gruppo.opzioni
+    .filter((voce) => !eNumero(gruppo, voce))
+    .map((voce) => {
+      const giorni = giornate.filter((g) => { const v = g.scelte[gruppo.nome]; return v && !Array.isArray(v) && voce in v; }).map((g) => g.data);
+      return {
+        gruppo,
+        voce,
+        massimo: puntiDi(gruppo.contrario ? minimoDi(gruppo) : massimoDi(gruppo), gruppo),
+        peso: pesoDi(gruppo.nome, voce),
+        dal: giorni.length ? giorni.reduce((a, b) => (a < b ? a : b)) : null,
+      };
+    })).filter((v) => v.dal);
+}
+
+// Il voto di ogni giorno compilato del periodo, da quando esiste; non segnato vale il normale.
+function valoriDelVoto(s, { gruppo, voce, dal }) {
+  return s.giorni.map((data, i) => {
+    if (data < dal || !giornataPiena(giornataDel(data))) return undefined;
+    const trovato = s.riassunti[i].voti.find(([g]) => g.nome === gruppo.nome);
+    const coppia = trovato && trovato[1].find(([v]) => v === voce);
+    return coppia ? coppia[1] : normaleDi(gruppo);
+  });
+}
+
+// Per ogni giorno compilato { punti, massimo } dei voti, coi loro pesi. I giorni in cui esisteva
+// meno di metà dei punti di adesso si saltano: con un voto solo il confronto non dice niente.
+function puntiDeiGiorni(s, voti) {
+  const pieno = somma(voti.map((v) => v.massimo * v.peso));
+  const valori = voti.map((v) => valoriDelVoto(s, v));
+  return s.giorni.map((_, i) => voti.reduce((t, v, k) => (valori[k][i] === undefined ? t : {
+    punti: t.punti + puntiDi(valori[k][i], v.gruppo) * v.peso,
+    massimo: t.massimo + v.massimo * v.peso,
+  }), { punti: 0, massimo: 0 })).filter((g) => g.massimo > 0 && g.massimo * 2 >= pieno);
+}
+// undefined se nel periodo non c'è niente
+const percentuale = (s, voti) => mediaSe(puntiDeiGiorni(s, voti).map((g) => (g.punti / g.massimo) * 100));
+const scriviPercento = (n) => String(Math.round(n)).replace('-', '−') + '%';
+
+// Una riga con nome, barra e valore; parte (da 0 a 1) è quanto è lunga la barra, senza non c'è.
+function rigaScomparto(nome, valore, parte) {
+  return el('div', { className: 'scomparto-riga' },
+    el('span', { className: 'scomparto-riga-nome', textContent: nome }),
+    el('span', { className: 'scomparto-riga-valore', textContent: valore }),
+    parte === undefined ? '' : el('div', { className: 'scomparto-barra' }, el('span', { style: `width: ${Math.max(0, Math.min(1, parte)) * 100}%` })));
+}
+
+// I numeri che si vedono da chiuso: di un gruppo che contiene conteggi quelli,
+// degli altri le volte. I voti si vedono solo da aperto.
+function numeriDelGruppo(s, gruppo) {
+  const conteggi = [gruppo, ...figliDi(gruppo)].filter((g) => g.tipo === 'conteggio' && postoInHome(g) !== 'nascosto');
+  if (conteggi.length) {
+    const righe = conteggi.map((g) => [conIcona(g.nome), s.conteggi.get(g.nome) || 0]);
+    const usati = righe.filter(([, n]) => n);
+    return usati.length ? usati : conteggi.length === 1 ? righe : [[conIcona(gruppo.nome, nomeMostrato(gruppo)), 0]];
+  }
+  return gruppo.tipo || !gruppo.opzioni.length ? [] : [[conIcona(gruppo.nome, nomeMostrato(gruppo)), totaleVolte(s, gruppo)]];
+}
+
+// Da aperto: le sottocategorie di un gruppo.
+function righeDelGruppo(s, gruppo, mente) {
+  if (gruppo.tipo === 'conteggio') {
+    const giorni = s.riassunti.filter((r) => r.conteggi.some(([g, n]) => g.nome === gruppo.nome && n)).length;
+    const n = s.conteggi.get(gruppo.nome) || 0;
+    return n ? [rigaScomparto(conIcona(gruppo.nome), `${numeroLeggibile(arrotonda(n))} in ${nGiorni(giorni)}`)] : [];
+  }
+  if (!gruppo.tipo) {
+    const volte = [...(s.volte.get(gruppo.nome) || new Map())].sort((a, b) => b[1] - a[1]);
+    return volte.map(([o, n]) => rigaScomparto(conIcona(o), String(n), n / volte[0][1]));
+  }
+  const righe = gruppo.opzioni.filter((v) => eNumero(gruppo, v) && s.numeri.has(v))
+    .map((v) => rigaScomparto(conIcona(v), scriviVoto(media(s.numeri.get(v))) + ' in media'));
+  for (const voto of votiConPunti([gruppo])) {
+    const valori = valoriDelVoto(s, voto).filter((v) => v !== undefined);
+    if (!valori.length) continue;
+    const nome = conIcona(voto.voce);
+    if (mente && voto.massimo > 0) {
+      const p = media(valori.map((v) => puntiDi(v, gruppo))) / voto.massimo;
+      righe.push(rigaScomparto(nome, scriviPercento(p * 100), p));
+      continue;
+    }
+    if (mente) { // l'Ansia: può solo abbassare, quindi conta in quanti giorni c'è stata
+      const giorni = valori.filter((v) => puntiDi(v, gruppo) < 0).length;
+      righe.push(rigaScomparto(nome, giorni ? nGiorni(giorni) : 'mai'));
+      continue;
+    }
+    // Gli altri voti: in quanti giorni c'è stato ogni gradino, dal più alto.
+    const parole = paroleDi(gruppo, voto.voce);
+    if (nomeSullaRiga(gruppo, voto.voce)) righe.push(el('p', { className: 'scomparto-voce', textContent: nome }));
+    scalaDi(gruppo).map((n, i) => [n, i]).reverse().forEach(([n, i]) => {
+      const giorni = valori.filter((v) => v === n).length;
+      if (giorni) righe.push(rigaScomparto(parole[i] || mostraSuScala(n, gruppo), nGiorni(giorni), giorni / valori.length));
+    });
+  }
+  return righe;
+}
+
+// I ricordi e l'archivio del periodo (nello scomparto Attività).
+function righeDeiPost(s) {
+  const ricordi = s.post.filter((p) => !p.raccolta);
+  const foto = somma(s.post.map((p) => p.foto.length));
+  const tag = new Map();
+  for (const t of s.post.flatMap(tagArgomento)) tag.set(t, (tag.get(t) || 0) + 1);
+  const primi = [...tag].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  return [
+    rigaScomparto('📖 Ricordi', ricordi.length ? `${ricordi.length} in ${nGiorni(new Set(ricordi.map((p) => p.data)).size)}` : '0'),
+    foto ? rigaScomparto('🖼️ Foto', String(foto)) : '',
+    ...RACCOLTE.map((r) => [r.nome, s.post.filter((p) => p.raccolta === r.nome).length]).filter(([, n]) => n)
+      .map(([nome, n]) => rigaScomparto(conIcona(nome), String(n))),
+    s.belli ? rigaScomparto('⭐ Giorni belli', String(s.belli)) : '',
+    ...primi.map(([t, n]) => rigaScomparto('🏷️ ' + t, String(n), n / primi[0][1])),
+  ];
+}
+
+function disegnaScomparto(s, prima, nome, gruppi, posizione) {
+  const aperto = scompartiAperti.has(nome);
+  const principali = gruppi.filter((g) => !genitoreDi(g));
+  const mente = nome === SEZIONE_MENTE;
+  const voti = votiConPunti(gruppi);
+  let faccia;
+  if (mente) {
+    const [ora, allora] = [percentuale(s, voti), percentuale(prima, voti)];
+    faccia = [
+      el('strong', { className: 'riquadro-valore', textContent: ora === undefined ? '–' : scriviPercento(ora) }),
+      el('span', { className: 'riquadro-nota', textContent: 'del massimo' + (allora === undefined ? '' : `, prima ${scriviPercento(allora)}`) })];
+  } else if (gruppi.every((g) => g.tipo === 'scala')) {
+    const [ora, allora] = [s, prima].map((x) => puntiDeiGiorni(x, voti));
+    const bene = (giorni) => giorni.filter((g) => g.punti > 0).length;
+    faccia = [
+      el('strong', { className: 'riquadro-valore', textContent: ora.length ? `${bene(ora)} su ${ora.length}` : '–' }),
+      el('span', { className: 'riquadro-nota', textContent: 'giorni bene' + (allora.length ? `, prima ${bene(allora)} su ${allora.length}` : '') })];
+  } else {
+    const numeri = principali.flatMap((g) => numeriDelGruppo(s, g));
+    if (nome === SEZIONE_ATTIVITA) numeri.push(['📖 Ricordi', s.post.filter((p) => !p.raccolta).length]);
+    faccia = numeri.map(([n, v]) => rigaScomparto(n, numeroLeggibile(arrotonda(v))));
+  }
+  // Ogni gruppo principale con le sue righe e quelle dei gruppi che ha dentro.
+  const blocchi = aperto ? principali.map((g) => [
+    conIcona(g.nome, nomeMostrato(g)),
+    [g, ...figliDi(g).filter((f) => gruppi.includes(f))].flatMap((x) => righeDelGruppo(s, x, mente)),
+  ]) : [];
+  if (aperto && nome === SEZIONE_ATTIVITA) blocchi.push(['📝 Diario', righeDeiPost(s)]);
+  return el('section', { className: `riquadro scomparto colore-${posizione % COLORI_GRUPPI}${aperto ? ' aperto' : ''}` },
+    el('button', { type: 'button', className: 'scomparto-testa', ariaExpanded: String(aperto), onclick: () => { scompartiAperti[aperto ? 'delete' : 'add'](nome); disegnaHome(); } },
+      el('span', { className: 'scomparto-titolo' }, el('span', { textContent: conIcona(nome) }), el('span', { className: classeFreccetta(aperto) })),
+      ...faccia),
+    ...blocchi.filter(([, righe]) => righe.length).map(([titolo, righe]) => el('div', { className: 'scomparto-blocco' }, el('h4', { textContent: titolo }), ...righe)));
+}
+
+function disegnaScomparti(s, prima) {
+  return [...sezioniAttuali(), SEZIONE_ALTRO]
+    .map((nome) => [nome, gruppiInOrdine().filter((g) => sezioneDi(g) === nome && postoInHome(g) !== 'nascosto')])
+    .filter(([, gruppi]) => gruppi.length)
+    .map(([nome, gruppi], i) => disegnaScomparto(s, prima, nome, gruppi, i));
 }
 
 function disegnaHome() {
@@ -1781,20 +1924,10 @@ function disegnaHome() {
   const giorni = giorniDelPeriodo(periodo, ieri);
   const s = statistiche(giorni);
   const prima = statistiche(giorniTra(indietro(giorni[0], giorni.length), giornoPrima(giorni[0])));
-  const gruppi = gruppiAttuali();
   const settimana = periodo === 'settimana';
 
   // Il riquadro del benessere: nella settimana il numero di ieri, negli altri periodi la media.
   const numero = settimana ? s.benessere[s.benessere.length - 1] : benessereMedio(s);
-  const righe = [];
-  for (const g of gruppi.filter((g) => postoInHome(g) === 'benessere')) {
-    const v = mediaDelGruppo(s, g);
-    if (v !== undefined) righe.push(rigaBenessere(iconaDi(nomeDeiVoti(g)) || iconaDi(g.nome), nomeDeiVoti(g), v, mostraSuScala(v, g), suNove(v, g), mediaDelGruppo(prima, g)));
-    for (const voce of g.opzioni.filter((x) => eNumero(g, x))) {
-      const n = mediaSe(s.numeri.get(voce));
-      if (n !== undefined) righe.push(rigaBenessere(iconaDi(voce), voce, n, scriviVoto(n), undefined, mediaSe(prima.numeri.get(voce))));
-    }
-  }
   const benessere = riquadro({
     icona: '✨',
     nome: 'Benessere',
@@ -1803,44 +1936,7 @@ function disegnaHome() {
     nota: settimana ? 'ieri' : `in media · ${freccia(numero, benessereMedio(prima)) || 'prima non c\'erano voti'}`,
     largo: true,
     onclick: settimana ? () => apriGiorno(ieri) : undefined,
-  }, graficoBenessere(colonneDelPeriodo(periodo, s)), righe.length ? el('div', { className: 'benessere-righe' }, ...righe) : '');
-
-  // Un riquadro per ogni gruppo messo a sé
-  const riquadri = [];
-  for (const g of gruppi.filter((g) => postoInHome(g) === 'riquadro')) {
-    if (g.tipo === 'scala') {
-      const v = mediaDelGruppo(s, g);
-      if (v !== undefined) {
-        riquadri.push(riquadro({
-          icona: iconaDi(nomeDeiVoti(g)) || iconaDi(g.nome),
-          nome: nomeDeiVoti(g),
-          valore: mostraSuScala(v, g),
-          voto: suNove(v, g),
-          nota: ['in media', scalaScritta(g), freccia(v, mediaDelGruppo(prima, g))].filter(Boolean).join(' · '),
-        }));
-      }
-      for (const voce of g.opzioni.filter((x) => eNumero(g, x))) {
-        const n = mediaSe(s.numeri.get(voce));
-        if (n !== undefined) riquadri.push(riquadro({ icona: iconaDi(voce), nome: voce, valore: scriviVoto(n), nota: ['in media', freccia(n, mediaSe(prima.numeri.get(voce)))].filter(Boolean).join(' · ') }));
-      }
-    } else if (g.tipo === 'conteggio') {
-      const totale = s.conteggi.get(g.nome);
-      if (totale !== undefined) {
-        const alGiorno = s.registrati ? numeroLeggibile(arrotonda(totale / s.registrati)) + ' al giorno · ' : '';
-        riquadri.push(riquadro({ icona: iconaDi(g.nome), nome: g.nome, valore: numeroLeggibile(arrotonda(totale)), nota: `${alGiorno}prima ${numeroLeggibile(arrotonda(prima.conteggi.get(g.nome) || 0))}` }));
-      }
-    } else {
-      // A scelte: quante volte ogni opzione, dalla più frequente. Per l'umore conta quello più frequente.
-      const volte = [...(s.volte.get(g.nome) || new Map())].sort((a, b) => b[1] - a[1]);
-      if (!volte.length) continue;
-      const [primo, quante] = volte[0];
-      riquadri.push(g.nome === GRUPPO_UMORE
-        ? riquadro({ icona: iconaDi(primo) || iconaDi(g.nome), nome: 'Umore più frequente', valore: primo, nota: quante === 1 ? '1 volta' : quante + ' volte' },
-          ...volte.slice(1, 4).map(([o, n]) => el('span', { className: 'riquadro-voce', textContent: `${conIcona(o)} ${n}` })))
-        : riquadro({ icona: iconaDi(g.nome), nome: nomeMostrato(g), valore: String(volte.reduce((t, [, n]) => t + n, 0)), nota: volte.reduce((t, [, n]) => t + n, 0) === 1 ? 'volta' : 'volte' },
-          ...volte.slice(0, 5).map(([o, n]) => el('span', { className: 'riquadro-voce', textContent: `${conIcona(o)} ${n}` }))));
-    }
-  }
+  }, graficoBenessere(colonneDelPeriodo(periodo, s)));
 
   const lungo = (data, opzioni) => new Date(data + 'T00:00').toLocaleDateString('it-IT', opzioni);
   $('pagina-home').replaceChildren(
@@ -1854,12 +1950,7 @@ function disegnaHome() {
       onclick: () => { periodoHome = nome; disegnaHome(); },
     }))),
     el('h3', { className: 'home-titolo', textContent: `${PERIODI[periodo].titolo}, fino a ieri` }),
-    el('div', { className: 'riquadri' },
-      benessere,
-      ...riquadri,
-      riquadro({ icona: '📖', nome: 'Ricordi', valore: String(s.ricordi) }),
-      s.archivio ? riquadro({ icona: '🗂️', nome: 'Nell\'archivio', valore: String(s.archivio) }) : '',
-      s.belli ? riquadro({ icona: '⭐', nome: 'Giorni belli', valore: String(s.belli) }) : ''),
+    el('div', { className: 'riquadri' }, benessere, ...disegnaScomparti(s, prima)),
     el('p', { className: 'home-piede', textContent: `Giorni registrati: ${s.registrati} su ${giorni.length}` }),
   );
 }
@@ -1985,7 +2076,7 @@ function disegnaImpostazioni() {
         pinAttivo() ? el('button', { type: 'button', className: 'btn-secondario', textContent: 'Togli PIN', onclick: togliPin }) : '')),
     el('section', { className: 'impostazione' },
       el('h3', { textContent: '🏠 Home' }),
-      el('p', { className: 'nota', textContent: 'Dove compare ogni gruppo nella Home: nel riquadro del benessere (solo i gruppi di voti), in un riquadro a sé, oppure da nessuna parte. Solo i gruppi nel benessere contano nel suo calcolo.' }),
+      el('p', { className: 'nota', textContent: 'Ogni gruppo compare nello scomparto della sua sezione, a meno che sia nascosto. I gruppi di voti nel benessere contano anche nel suo calcolo.' }),
       ...gruppiInOrdine().map((g) => el('div', { className: 'peso' + (genitoreDi(g) ? ' rientrato' : '') },
         el('span', { className: 'voce-nome', textContent: conIcona(g.nome, nomeMostrato(g)) }),
         el('div', { className: 'peso-scelte' }, ...postiPossibili(g).map((posto) => el('button', {
@@ -2640,8 +2731,9 @@ async function prendiDaCartella(nome) {
 
 const BACKUP_VERSIONE = 6; // la 1 non aveva l'ora nei post, la 2 né l'umore né le giornate, la 3 né scelte né gruppi, la 4 né scale né conteggi, la 5 né archivio né stelle
 const CHIAVE_ULTIMO_BACKUP = 'diario.ultimoBackup';
-// I ricordi sono già copiati sul Drive: il promemoria si accende solo dopo un mese dall'ultimo backup.
-const GIORNI_PROMEMORIA = 30;
+// Il promemoria si accende una settimana dopo l'ultimo backup, se nel frattempo è cambiato qualcosa:
+// così un backup c'è anche quando il Drive si scollega senza che ce ne si accorga.
+const GIORNI_PROMEMORIA = 7;
 
 let backupPronto = null; // { file, quando } in attesa di essere salvato dall'utente
 
@@ -2659,6 +2751,8 @@ function aggiornaStatoBackup() {
   backupPronto = null;
   const ultimo = ultimoBackup();
   const daSalvare = posts.filter((p) => p.modificato > ultimo).length;
+  const giorniDaSalvare = giornate.filter((g) => g.modificato > ultimo).length; // anche quello segnato in Oggi
+  const cambiati = [daSalvare ? nRicordi(daSalvare) : '', giorniDaSalvare ? (giorniDaSalvare === 1 ? '1 giorno di Oggi' : giorniDaSalvare + ' giorni di Oggi') : ''].filter(Boolean).join(' e ');
 
   let stato;
   if (!posts.length) {
@@ -2668,11 +2762,11 @@ function aggiornaStatoBackup() {
   } else {
     const quando = new Date(ultimo).toLocaleString('it-IT', { dateStyle: 'long', timeStyle: 'short' });
     stato = `Ultimo backup: ${quando}. ` +
-      (daSalvare ? `Da allora ${nRicordi(daSalvare)} tra nuovi e modificati.` : 'È tutto salvato.');
+      (cambiati ? `Da allora ${cambiati} tra nuovi e modificati.` : 'È tutto salvato.');
   }
   $('backup-stato').textContent = stato;
   const scaduto = Date.now() - ultimo > GIORNI_PROMEMORIA * 24 * 60 * 60 * 1000;
-  $('btn-backup').classList.toggle('da-fare', daSalvare > 0 && scaduto);
+  $('btn-backup').classList.toggle('da-fare', !!cambiati && scaduto);
   $('btn-esporta').textContent = 'Esporta backup';
   $('btn-esporta').disabled = !posts.length;
 }
