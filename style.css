@@ -1,39 +1,49 @@
 :root {
-  --sfondo: #e3ddf6;
-  --carta: #fcfbff;
-  --testo: #241f3d;
-  --testo-tenue: #5c5678;
-  --bordo: #cfc6ec;
-  --accento: #5b41c4;
+  /* Tema "Aurora" (3 dicembre 2026): fondo sfumato, vetro e gradiente viola-rosa */
+  --sfondo: #efeaff;
+  --carta: rgba(255, 255, 255, 0.72);
+  --testo: #1e1838;
+  --testo-tenue: #645d82;
+  --bordo: rgba(91, 65, 196, 0.12);
+  --accento: #6a4cff;
   --accento-testo: #ffffff;
-  --chip: #d4caf1;
+  --chip: rgba(255, 255, 255, 0.65);
   --pericolo: #b3261e;
-  --raggio: 14px;
-  --gruppo-1: #cf2f74;
-  --gruppo-2: #1f6fb0;
-  --gruppo-3: #2f7f45;
-  --gruppo-4: #7d3fd0;
-  --gruppo-5: #8f6400;
-  --gruppo-6: #c2501f;
+  --raggio: 22px;
+  --gruppo-1: #e0337d;
+  --gruppo-2: #2f7cf6;
+  --gruppo-3: #17a673;
+  --gruppo-4: #8a4dff;
+  --gruppo-5: #f59e0b;
+  --gruppo-6: #f2633a;
+  --carta-piena: #ffffff;
+  --accento-2: #ff5fa2;
+  --ombra: 0 10px 30px -12px rgba(60, 30, 140, 0.28), 0 2px 6px -2px rgba(60, 30, 140, 0.10);
+  --gradiente: linear-gradient(135deg, #6a4cff 0%, #b04cff 50%, #ff5fa2 100%);
+  --vetro: blur(18px) saturate(160%);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --sfondo: #171327;
-    --carta: #231d3a;
-    --testo: #ece7fb;
-    --testo-tenue: #a49bc6;
-    --bordo: #3a3159;
-    --accento: #b19cff;
-    --accento-testo: #1a1238;
-    --chip: #332a52;
+    --sfondo: #0e0b1f;
+    --carta: rgba(34, 28, 66, 0.62);
+    --testo: #f1edff;
+    --testo-tenue: #a79fcb;
+    --bordo: rgba(190, 170, 255, 0.14);
+    --accento: #9b86ff;
+    --accento-testo: #ffffff;
+    --chip: rgba(255, 255, 255, 0.08);
     --pericolo: #f2867f;
-    --gruppo-1: #f0709f;
-    --gruppo-2: #4f9fe0;
-    --gruppo-3: #5fb56c;
-    --gruppo-4: #c07fe6;
-    --gruppo-5: #c9982f;
-    --gruppo-6: #e8834a;
+    --gruppo-1: #ff6fa8;
+    --gruppo-2: #6aa8ff;
+    --gruppo-3: #43d29a;
+    --gruppo-4: #b48cff;
+    --gruppo-5: #ffc04d;
+    --gruppo-6: #ff8a63;
+    --carta-piena: #1d1838;
+    --accento-2: #ff7ab5;
+    --ombra: 0 12px 34px -14px rgba(0, 0, 0, 0.7);
+    --gradiente: linear-gradient(135deg, #6a4cff 0%, #a24cf0 50%, #ff5fa2 100%);
   }
 }
 
@@ -986,7 +996,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 .pesi-gruppo h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--testo-tenue); text-transform: uppercase; letter-spacing: 0.04em; }
 .peso { display: flex; align-items: center; gap: 10px; }
 .peso-scelte { display: flex; gap: 4px; }
-.peso-scelte .chip { min-width: 34px; padding: 4px 0; text-align: center; }
+.peso-scelte { flex-wrap: wrap; justify-content: flex-end; }
+.peso-scelte .chip { min-width: 34px; padding: 4px 9px; text-align: center; }
 .peso.rientrato .voce-nome { padding-left: 16px; color: var(--testo-tenue); }
 .voce-dentro { flex-wrap: wrap; column-gap: 12px; row-gap: 2px; }
 
@@ -1056,3 +1067,104 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 .gruppo-dentro { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 .sezione .gruppo-dentro .gruppo + .gruppo { border-top: 0; padding-top: 0; }
 .gruppo-aggiungi { margin-top: 8px; }
+
+/* ===================================================================
+   Tema Aurora: sopra a tutto il resto, cambia solo l'aspetto
+   =================================================================== */
+
+/* Il fondo: macchie di colore sfumate, ferme mentre si scorre */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  background:
+    radial-gradient(60vmax 45vmax at 0% 0%, rgba(140, 110, 255, 0.45), transparent 60%),
+    radial-gradient(50vmax 40vmax at 100% 10%, rgba(255, 110, 180, 0.35), transparent 60%),
+    radial-gradient(60vmax 50vmax at 50% 100%, rgba(80, 170, 255, 0.30), transparent 60%),
+    var(--sfondo);
+  background-attachment: fixed;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background:
+      radial-gradient(60vmax 45vmax at 0% 0%, rgba(106, 76, 255, 0.35), transparent 60%),
+      radial-gradient(50vmax 40vmax at 100% 15%, rgba(255, 95, 162, 0.22), transparent 60%),
+      radial-gradient(60vmax 50vmax at 50% 100%, rgba(47, 124, 246, 0.22), transparent 60%),
+      var(--sfondo);
+    background-attachment: fixed;
+  }
+}
+
+/* Testata e barra in basso di vetro; la barra è un'isola che galleggia */
+.testata { background: color-mix(in srgb, var(--sfondo) 55%, transparent); backdrop-filter: var(--vetro); -webkit-backdrop-filter: var(--vetro); border-bottom: 0; }
+/* I titoli in un carattere moderno e deciso; resta "da libro" solo l'anteprima dei testi nel Diario */
+.testata h1, .home-testa h2, .impostazioni-titolo, .oggi-giorno h2, .archivio-testa h2, .menu h2, .stat-totale strong, .stat-titolo, .mese-titolo, .blocco h2 { font-family: inherit !important; font-weight: 800 !important; letter-spacing: -0.02em; }
+.testata h1 { background: var(--gradiente); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.home-testa h2 { font-size: 34px !important; }
+.barra-pagine {
+  left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom));
+  border: 1px solid var(--bordo); border-radius: 26px; padding: 4px;
+  background: color-mix(in srgb, var(--carta-piena) 70%, transparent);
+  backdrop-filter: var(--vetro); -webkit-backdrop-filter: var(--vetro);
+  box-shadow: var(--ombra);
+}
+.barra-pagine button { border-radius: 20px; }
+.barra-pagine button.attiva { background: var(--gradiente); color: #fff !important; }
+.barra-pagine button.attiva * { color: #fff !important; }
+.fab { background: var(--gradiente); box-shadow: 0 12px 28px -8px rgba(176, 76, 255, 0.7); bottom: calc(92px + env(safe-area-inset-bottom)); }
+
+/* Riquadri e sezioni: vetro bianco, senza bordi, con un'ombra morbida */
+.riquadro, .sezione, .raccolta, .voce-archivio, .famiglia, .impostazione {
+  border: 1px solid var(--bordo) !important;
+  border-radius: var(--raggio) !important;
+  background: var(--carta);
+  backdrop-filter: var(--vetro); -webkit-backdrop-filter: var(--vetro);
+  box-shadow: var(--ombra);
+}
+.famiglia .raccolta { box-shadow: none; border: 0 !important; background: none; backdrop-filter: none; }
+
+/* Pulsanti e chip: pillole; quelle scelte col gradiente */
+.chip { background: var(--chip); border: 1px solid var(--bordo); backdrop-filter: var(--vetro); }
+.chip.attivo, .home-periodi .chip.attivo, .btn-primario { background: var(--gradiente); border-color: transparent; color: #fff; box-shadow: 0 6px 16px -8px rgba(176, 76, 255, 0.8); }
+
+/* Il Benessere: una carta col gradiente, scritte bianche, colonne di vetro */
+.riquadro-benessere {
+  background: var(--gradiente);
+  border: 0 !important;
+  color: #fff;
+  box-shadow: 0 18px 40px -16px rgba(176, 76, 255, 0.75);
+}
+.riquadro-benessere .riquadro-nome,
+.riquadro-benessere .riquadro-nota,
+.riquadro-benessere .grafico-numero,
+.riquadro-benessere .grafico-data { color: rgba(255, 255, 255, 0.85); }
+.riquadro-benessere .riquadro-valore { color: #fff !important; font-size: 44px; font-weight: 800; }
+.riquadro-benessere .grafico-spazio { background: rgba(255, 255, 255, 0.16); border-radius: 10px; }
+.riquadro-benessere .grafico-colonna { background: rgba(255, 255, 255, 0.92); border-radius: 8px; }
+.riquadro-benessere .grafico-giu { border-top-color: rgba(255, 255, 255, 0.4); }
+
+/* Scomparti e sezioni di Oggi: un velo sfumato del loro colore */
+.scomparto {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--colore) 26%, transparent), color-mix(in srgb, var(--colore) 6%, transparent) 70%), var(--carta) !important;
+  border-top: 1px solid var(--bordo) !important;
+}
+.scomparto .riquadro-valore { font-size: 30px; font-weight: 800; background: linear-gradient(135deg, var(--colore), color-mix(in srgb, var(--colore) 55%, #ff5fa2)); -webkit-background-clip: text; background-clip: text; color: transparent !important; }
+.scomparto-barra { height: 8px; background: color-mix(in srgb, var(--colore) 15%, transparent); }
+.scomparto-barra span { background: linear-gradient(90deg, color-mix(in srgb, var(--colore) 60%, #fff), var(--colore)); }
+.sezione {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--colore) 20%, transparent), transparent 65%), var(--carta) !important;
+}
+.sezione-testa h2 { letter-spacing: 0.02em; }
+.freccetta { background: color-mix(in srgb, var(--colore) 18%, transparent); }
+.freccetta.su { background: linear-gradient(135deg, var(--colore), color-mix(in srgb, var(--colore) 60%, #ff5fa2)); }
+
+/* Le caselle dei voti: più tonde; la scelta si accende con un alone */
+.voto-casella { border-radius: 12px; border-color: transparent; background: color-mix(in srgb, var(--tinta) 14%, transparent); }
+.voto-casella.scelta { background: linear-gradient(160deg, color-mix(in srgb, var(--tinta) 75%, #fff), var(--tinta)); box-shadow: 0 6px 16px -6px var(--tinta); }
+.chip.attivo.collegato { opacity: 0.9; }
+
+/* Il Diario: quadrati più tondi, i testi su un gradiente tenue */
+.griglia-diario { gap: 4px; margin: 0 -10px; }
+.casella-ricordo { border-radius: 14px; box-shadow: var(--ombra); }
+.casella-ricordo.solo-testo { background: linear-gradient(150deg, rgba(106, 76, 255, 0.18), rgba(255, 95, 162, 0.16)), var(--carta); }
+.profilo-numero strong { font-size: 24px; font-weight: 800; background: var(--gradiente); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.dlg-ricordo { background: var(--carta-piena); }
+.dlg-ricordo .dlg-barra { background: color-mix(in srgb, var(--carta-piena) 75%, transparent); backdrop-filter: var(--vetro); }

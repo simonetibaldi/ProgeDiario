@@ -1804,9 +1804,9 @@ function freccia(adesso, prima) {
 
 // Un riquadro della Home: sopra l'icona e il nome, sotto il valore grande, e una nota piccola.
 //   voto: se il valore è un voto da 1 a 9, prende il suo colore (dal rosso al verde)
-function riquadro({ icona = '', nome, valore, nota = '', voto, onclick, largo = false }, ...altro) {
+function riquadro({ icona = '', nome, valore, nota = '', voto, onclick, largo = false, classe = '' }, ...altro) {
   return el(onclick ? 'button' : 'div', {
-    className: 'riquadro' + (largo ? ' largo' : ''),
+    className: 'riquadro' + (largo ? ' largo' : '') + (classe ? ' ' + classe : ''),
     ...(onclick ? { type: 'button', onclick } : {}),
   },
   el('span', { className: 'riquadro-nome', textContent: (icona ? icona + ' ' : '') + nome }),
@@ -2052,6 +2052,7 @@ function disegnaHome() {
     voto: numero === undefined ? undefined : colorePunti(numero),
     nota: settimana ? 'ieri' : `in media · ${freccia(numero, benessereMedio(prima)) || 'prima non c\'erano voti'}`,
     largo: true,
+    classe: 'riquadro-benessere', // in style.css ha il gradiente
     onclick: settimana ? () => apriGiorno(ieri) : undefined,
   }, graficoBenessere(colonneDelPeriodo(periodo, s)));
 
