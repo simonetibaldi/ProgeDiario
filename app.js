@@ -221,7 +221,7 @@ async function ricarica() {
 }
 
 // ---------------------------------------------------------------------------
-// Timeline
+// Diario (la griglia dei ricordi)
 // ---------------------------------------------------------------------------
 
 function disegnaFiltri() {
@@ -234,63 +234,88 @@ function disegnaFiltri() {
   $('filtri').replaceChildren(...(tags.length ? [chip('Tutti', null), ...tags.map((t) => chip(t, t))] : []));
 }
 
+// Il Diario è una griglia come un profilo di Instagram: un quadrato per ricordo, dal più nuovo.
+// Un ricordo con le foto mostra la prima (con un segno se sono di più), uno senza l'inizio del
+// testo. Un righino col mese separa i mesi. Toccando un quadrato il ricordo si apre (apriRicordo).
+const nFotoPost = (n) => (n === 1 ? '1 foto' : n + ' foto');
+
 function disegnaTimeline() {
   urlTimeline.forEach((u) => URL.revokeObjectURL(u));
   urlTimeline = [];
 
   const visibili = filtroTag ? posts.filter((p) => p.tags.includes(filtroTag)) : posts;
+  if (!visibili.length) {
+    $('timeline').replaceChildren(el('p', { className: 'vuoto', textContent: 'Ancora nessun ricordo. Tocca + per scrivere il primo.' }));
+    return;
+  }
+  const foto = visibili.reduce((n, p) => n + p.foto.length, 0);
+  const giorni = new Set(visibili.map((p) => p.data)).size;
+  const numero = (n, cosa) => el('div', { className: 'profilo-numero' }, el('strong', { textContent: String(n) }), el('span', { textContent: cosa }));
 
-  // Un riquadro per giorno, con dentro i ricordi di quel giorno (i post sono già in ordine).
-  // Senza filtro compaiono anche i giorni che hanno solo scelte della pagina Oggi.
-  const giorni = new Map();
-  for (const p of visibili) giorni.set(p.data, [...(giorni.get(p.data) || []), p]);
-  if (!filtroTag) {
-    for (const g of giornate) if (giornataPiena(g) && !giorni.has(g.data)) giorni.set(g.data, []);
+  const griglia = el('div', { className: 'griglia-diario' });
+  let mese = '';
+  for (const post of visibili) {
+    if (post.data.slice(0, 7) !== mese) {
+      mese = post.data.slice(0, 7);
+      griglia.append(el('h2', { className: 'griglia-mese', textContent: new Date(post.data + 'T00:00').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' }) }));
+    }
+    griglia.append(casellaRicordo(post));
   }
-  const date = [...giorni.keys()].sort((a, b) => b.localeCompare(a));
-
-  const contenuto = [];
-  if (!date.length) {
-    contenuto.push(el('p', { className: 'vuoto', textContent: 'Ancora nessun ricordo. Tocca + per scrivere il primo.' }));
-  }
-  for (const data of date) {
-    contenuto.push(el('section', { className: 'giorno', id: 'giorno-' + data },
-      el('div', { className: 'giorno-testa' },
-        el('h2', { className: 'giorno-data', textContent: dataLeggibile(data) + (giornataBella(data) ? ' ★' : '') }),
-        el('button', { className: 'btn-testo', textContent: '+ Aggiungi', onclick: () => apriModulo(null, data) }),
-      ),
-      Object.keys(scelteDelGiorno(data)).length
-        ? el('button', { className: 'giorno-attivita', textContent: testoScelte(scelteDelGiorno(data)), onclick: () => apriGiorno(data) })
-        : '',
-      ...giorni.get(data).map(disegnaPost),
-    ));
-  }
-  $('timeline').replaceChildren(...contenuto);
+  $('timeline').replaceChildren(
+    el('div', { className: 'profilo' }, numero(visibili.length, visibili.length === 1 ? 'ricordo' : 'ricordi'), numero(foto, 'foto'), numero(giorni, giorni === 1 ? 'giorno' : 'giorni')),
+    griglia);
 }
 
-function disegnaPost(post) {
-  const articolo = el('article', { className: 'post' });
-
+function casellaRicordo(post) {
+  const casella = el('button', {
+    type: 'button',
+    className: 'casella-ricordo' + (post.foto.length ? '' : ' solo-testo'),
+    ariaLabel: `${dataLeggibile(post.data)}${post.ora ? ' ' + post.ora : ''}: ${titoloDi(post)}`,
+    onclick: () => apriRicordo(post),
+  });
+  casella.dataset.data = post.data; // per vaiAlGiorno
   if (post.foto.length) {
-    const griglia = el('div', { className: 'post-foto' + (post.foto.length === 1 ? ' singola' : '') });
-    for (const blob of post.foto) {
-      const url = URL.createObjectURL(blob);
-      urlTimeline.push(url);
-      griglia.append(el('img', { src: url, alt: '', loading: 'lazy', onclick: () => apriFoto(url) }));
-    }
-    articolo.append(griglia);
+    const url = URL.createObjectURL(post.foto[0]);
+    urlTimeline.push(url);
+    casella.append(el('img', { src: url, alt: '', loading: 'lazy' }));
+    if (post.foto.length > 1) casella.append(el('span', { className: 'casella-segno', textContent: '❐', title: nFotoPost(post.foto.length) }));
+  } else {
+    casella.append(
+      el('span', { className: 'casella-data', textContent: new Date(post.data + 'T00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) }),
+      el('span', { className: 'casella-testo', textContent: (post.raccolta ? titoloDi(post) + (post.testo && titoloDi(post) !== post.testo.split('\n')[0] ? '\n' + post.testo : '') : post.testo) || '…' }));
   }
+  if (post.raccolta) casella.append(el('span', { className: 'casella-raccolta', textContent: iconaDi(post.raccolta) || '🗂️', title: post.raccolta }));
+  return casella;
+}
 
-  const corpo = el('div', { className: 'post-corpo' },
-    el('div', { className: 'post-testa' },
-      el('span', { className: 'post-ora', textContent: post.ora }),
-      el('button', { className: 'btn-testo', textContent: 'Modifica', onclick: () => apriModulo(post) }),
-    ),
-  );
+// Il ricordo aperto, sopra la griglia: le foto una accanto all'altra (si scorrono col dito),
+// sotto data, ora, testo, umore e tag. "Modifica" chiude e apre il modulo.
+let urlRicordo = [];
+function apriRicordo(post) {
+  urlRicordo.forEach((u) => URL.revokeObjectURL(u));
+  urlRicordo = post.foto.map((f) => URL.createObjectURL(f));
+  const foto = urlRicordo.length ? el('div', { className: 'ricordo-foto' }, ...urlRicordo.map((url) => el('img', { src: url, alt: '', onclick: () => apriFoto(url) }))) : '';
+  const contatore = urlRicordo.length > 1 ? el('span', { className: 'ricordo-contatore', textContent: `1 / ${urlRicordo.length}` }) : '';
+  if (contatore) foto.onscroll = () => { contatore.textContent = `${Math.round(foto.scrollLeft / foto.clientWidth) + 1} / ${urlRicordo.length}`; };
+  $('ricordo-contenuto').replaceChildren(
+    el('div', { className: 'dlg-barra' },
+      el('button', { type: 'button', className: 'btn-testo', textContent: 'Chiudi', onclick: () => $('dlg-ricordo').close() }),
+      el('h2', { textContent: dataLeggibile(post.data) + (post.ora ? ' · ' + post.ora : '') }),
+      el('button', { type: 'button', className: 'btn-testo', textContent: 'Modifica', onclick: () => { $('dlg-ricordo').close(); apriModulo(post); } })),
+    foto ? el('div', { className: 'ricordo-foto-cornice' }, foto, contatore) : '',
+    disegnaPost(post));
+  $('dlg-ricordo').showModal();
+  document.activeElement.blur(); // niente riquadro di selezione sul primo pulsante
+  $('dlg-ricordo').scrollTop = 0;
+}
+
+// Le scritte di un ricordo aperto: raccolta, testo, umore e tag.
+function disegnaPost(post) {
+  const corpo = el('div', { className: 'post-corpo' });
   // Un ricordo dell'archivio dice in che raccolta sta, e porta lì.
   if (post.raccolta) {
     corpo.append(el('p', { className: 'post-raccolta' },
-      el('button', { className: 'btn-testo', textContent: post.raccolta + ' ›', onclick: () => apriRaccolta(post.raccolta) }),
+      el('button', { className: 'btn-testo', textContent: post.raccolta + ' ›', onclick: () => { $('dlg-ricordo').close(); apriRaccolta(post.raccolta); } }),
       ' ' + descrizioneCampi(post)));
   }
   if (post.testo) corpo.append(el('p', { className: 'post-testo', textContent: post.testo }));
@@ -299,15 +324,18 @@ function disegnaPost(post) {
   for (const t of post.tags) if (opzioneDiOggi(t)) collegati.add(opzioneDiOggi(t).opzione);
   if (post.tags.length || collegati.size) {
     corpo.append(el('div', { className: 'chips' },
-      ...tagArgomento(post).map((t) => el('span', { className: 'chip', textContent: t })),
+      ...tagArgomento(post).map((t) => el('button', {
+        className: 'chip',
+        textContent: t,
+        onclick: () => { $('dlg-ricordo').close(); filtroTag = t; disegnaFiltri(); vaiA('diario'); },
+      })),
       ...[...collegati].map((o) => el('button', {
         className: 'chip collegato',
         textContent: o + ' ↗',
-        onclick: () => apriGiorno(post.data),
+        onclick: () => { $('dlg-ricordo').close(); apriGiorno(post.data); },
       }))));
   }
-  articolo.append(corpo);
-  return articolo;
+  return corpo;
 }
 
 function apriFoto(url) {
@@ -607,10 +635,13 @@ const GRUPPI_DI_BASE = [
     numeri: ['Ore dormite'],
     estremi: { Riposo: ['Distrutto', 'Riposatissimo'] },
   },
+  // Elenchi che crescono sempre (vedi disegnaRicerca): partono vuoti, si riempiono scrivendo.
+  { nome: 'Eventi', opzioni: [], ricerca: true, sezione: 'Attività' },
+  { nome: 'Persone', opzioni: [], ricerca: true, sezione: 'Attività' },
 ];
 // I gruppi di base arrivati quando qualcuno aveva già i suoi: gli compaiono in fondo,
 // e se li toglie non tornano, perché salvaGruppi li segna in `offerti`.
-const GRUPPI_AGGIUNTI_DOPO = ['Come sto', 'Sonno'];
+const GRUPPI_AGGIUNTI_DOPO = ['Come sto', 'Sonno', 'Eventi', 'Persone'];
 
 // I gruppi stanno in sezioni, ognuna un riquadro. Quelle di chi usa il diario sono nelle
 // impostazioni (`sezioni`), e ogni gruppo ha la sua in `sezione`.
@@ -664,7 +695,7 @@ const ICONE_DI_BASE = Object.fromEntries(Object.entries({
   Umore: '🙂', 'Attività fisica': '🏃', Hobby: '🎨', 'Come sto': '🌤️', Sonno: '😴',
   Felicità: '😊', 'Soddisfazione di oggi': '✅', Serenità: '🕊️', Energia: '⚡',
   Motivazione: '🚀', Connessione: '🤝', Realizzazione: '🏆', 'Ore dormite': '🛏️', Riposo: '🔋',
-  Niente: '➖', Palestra: '🏋️', Calisthenics: '🤸', Musical: '🎭', Uncinetto: '🧶', Tromba: '🎺', Leggere: '📚',
+  Niente: '➖', Palestra: '🏋️', Calisthenics: '🤸', Musical: '🎭', Uncinetto: '🧶', Eventi: '🗓️', Persone: '👥', Tromba: '🎺', Leggere: '📚',
   Felice: '😄', Sereno: '😌', Entusiasta: '🤩', Grato: '🙏', Innamorato: '😍', Nostalgico: '🥲',
   Annoiato: '😐', Ansioso: '😰', Triste: '😢', Arrabbiato: '😠',
   Libri: '📚', Film: '🎬', 'Persone nuove': '👋', Conversazioni: '💬', 'Idee e intuizioni': '💡', Fantasie: '🌈', Sogni: '🌙',
@@ -938,7 +969,12 @@ function chiediNome(domanda) {
 
 function aggiungiOpzione(data, nomeGruppo) {
   const nome = chiediNome(`Nuova opzione per ${nomeGruppo}`);
-  if (!nome) return;
+  if (nome) segnaOpzione(data, nomeGruppo, nome);
+}
+
+// Segna un'opzione in un giorno; se il gruppo non ce l'ha ancora, prima la aggiunge (e da lì
+// in poi la ricorda). Una scritta uguale a una che c'è già, maiuscole a parte, è quella.
+function segnaOpzione(data, nomeGruppo, nome) {
   const gruppi = gruppiAttuali();
   const gruppo = gruppi.find((g) => g.nome === nomeGruppo);
   const esistente = gruppo && gruppo.opzioni.find((o) => stessoNome(o, nome));
@@ -1197,6 +1233,8 @@ function disegnaComandiGruppo(gruppo) {
     aScelte ? pulsante('Diventa voto 1–9', () => converti(gruppo.nome, 'scala')) : '',
     aScelte ? pulsante('Diventa conteggio', () => converti(gruppo.nome, 'conteggio')) : '',
     !gruppo.tipo && inElenco ? pulsante('Unisci opzioni', () => unisciOpzioni(gruppo.nome)) : '',
+    // Un elenco lungo (persone, eventi) si mostra col campo di ricerca invece che tutto intero.
+    aScelte && inElenco ? pulsante(gruppo.ricerca ? 'Con ricerca: sì' : 'Con ricerca: no', () => cambiaGruppo(gruppo.nome, ({ ricerca, ...g }) => (ricerca ? g : { ...g, ricerca: true }))) : '',
     pulsante('Togli gruppo', () => togliGruppo(gruppo.nome)));
 }
 
@@ -1221,12 +1259,12 @@ function disegnaAggiungi(gruppo) {
 // figli: i gruppi che stanno dentro questo, disegnati nel suo riquadro dopo le sue voci.
 function disegnaGruppo(data, gruppo, scelte, figli = []) {
   // Le scelte da chiuse stanno su una riga; slider e conteggi sono sempre aperti (li chiude la sezione).
-  const aperto = modificaGruppi || gruppiAperti.has(gruppo.nome) || !!gruppo.tipo;
+  const aperto = modificaGruppi || gruppiAperti.has(gruppo.nome) || !!gruppo.tipo || !!gruppo.ricerca;
   const freccia = el('button', { type: 'button', className: classeFreccetta(aperto), ariaLabel: 'Mostra o nascondi le opzioni', onclick: () => apriOChiudi(gruppiAperti, gruppo.nome) });
   // Un gruppo che fa da voce dell'altro non ha titolo: è una riga come le voci.
   if (eVoceDentro(gruppo) && modificaGruppi) return disegnaVoceDentroInModifica(gruppo);
   const testa = eVoceDentro(gruppo) ? '' : el('div', { className: 'gruppo-testa' }, titoloConIcona('h3', gruppo.nome, nomeMostrato(gruppo)));
-  if (!modificaGruppi && !gruppo.tipo) testa.append(freccia);
+  if (!modificaGruppi && !gruppo.tipo && !gruppo.ricerca) testa.append(freccia);
   const contenuto = gruppo.tipo === 'scala' ? disegnaScale(data, gruppo, scelte)
     : gruppo.tipo === 'conteggio' ? disegnaConteggi(data, gruppo, scelte)
     : disegnaScelte(data, gruppo, scelte, aperto);
@@ -1275,6 +1313,7 @@ function corpoDelGruppo(data, gruppo, scelte, figli, contenuto) {
 function disegnaScelte(data, gruppo, scelte, aperto) {
   const collegate = scelteDaRicordi(data).get(gruppo.nome) || new Map();
   const scelteQui = [...new Set([...collegate.keys(), ...(scelte[gruppo.nome] || [])])];
+  if (gruppo.ricerca && !modificaGruppi) return disegnaRicerca(data, gruppo, scelteQui, collegate);
   // Da chiuso si vede una riga sola: le opzioni scelte stanno davanti, così restano visibili.
   const opzioni = aperto
     ? [...new Set([...gruppo.opzioni, ...scelteQui])]
@@ -1296,6 +1335,60 @@ function disegnaScelte(data, gruppo, scelte, aperto) {
       }))),
     modificaGruppi ? '' : el('button', { type: 'button', className: 'chip chip-aggiungi', textContent: '+', ariaLabel: 'Nuova opzione', onclick: () => aggiungiOpzione(data, gruppo.nome) }),
   );
+}
+
+// Un gruppo con `ricerca` (Eventi, Persone) ha opzioni che crescono sempre: invece di mostrarle
+// tutte mostra quelle scelte nel giorno e un campo dove scrivere. Scrivendo propone quelle che
+// ci sono già (a campo vuoto le più usate); Invio, o "+ …", ne aggiunge una nuova.
+function disegnaRicerca(data, gruppo, scelteQui, collegate) {
+  // Si propongono prima quelle scelte più spesso (le persone che si vedono di più sono a un
+  // tocco), a pari volte le più recenti. Gli eventi capitano una volta: lì vince la più recente.
+  const volte = new Map();
+  const ultima = new Map();
+  for (const g of giornate) for (const o of (Array.isArray(g.scelte[gruppo.nome]) ? g.scelte[gruppo.nome] : [])) {
+    volte.set(o, (volte.get(o) || 0) + 1);
+    if (!(ultima.get(o) >= g.data)) ultima.set(o, g.data);
+  }
+  const candidate = [...gruppo.opzioni].sort((a, b) => (volte.get(b) || 0) - (volte.get(a) || 0)
+    || (ultima.get(b) || '').localeCompare(ultima.get(a) || '') || a.localeCompare(b, 'it'));
+  const campo = el('input', {
+    type: 'text',
+    className: 'ricerca-campo',
+    placeholder: gruppo.opzioni.length ? 'Cerca o scrivi…' : 'Scrivi e premi Invio',
+    autocomplete: 'off',
+    autocapitalize: 'sentences',
+    enterKeyHint: 'done',
+  });
+  const proposte = el('div', { className: 'chips suggeriti' });
+  const scegli = (nome) => { if (nome.trim()) segnaOpzione(data, gruppo.nome, maiuscolaIniziale(nome.trim().replace(/\s+/g, ' '))); };
+  const aggiorna = () => {
+    const cercato = campo.value.trim();
+    const trovate = candidate.filter((o) => !scelteQui.includes(o) && (!cercato || o.toLowerCase().includes(cercato.toLowerCase())));
+    const nuova = cercato && !gruppo.opzioni.some((o) => stessoNome(o, cercato));
+    proposte.replaceChildren(
+      ...trovate.slice(0, cercato ? 8 : 6).map((o) => el('button', { type: 'button', className: 'chip', textContent: conIcona(o), onclick: () => scegli(o) })),
+      nuova ? el('button', { type: 'button', className: 'chip chip-nuova', textContent: '+ ' + maiuscolaIniziale(cercato), onclick: () => scegli(cercato) }) : '');
+  };
+  campo.oninput = aggiorna;
+  campo.onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const cercato = campo.value.trim();
+    // Invio prende quella che c'è già se ne resta una sola che corrisponde; se no ne scrive una nuova.
+    const trovate = candidate.filter((o) => o.toLowerCase().includes(cercato.toLowerCase()));
+    scegli(trovate.length === 1 && !gruppo.opzioni.some((o) => stessoNome(o, cercato)) ? trovate[0] : cercato);
+  };
+  aggiorna();
+  return el('div', { className: 'ricerca' },
+    scelteQui.length ? el('div', { className: 'chips' }, ...scelteQui.map((o) => el('button', {
+      type: 'button',
+      className: 'chip attivo' + (collegate.has(o) ? ' collegato' : ''),
+      textContent: conIcona(o) + (collegate.has(o) ? ' ↗' : ' ×'),
+      ariaLabel: collegate.has(o) ? o : 'Togli ' + o,
+      onclick: () => (collegate.has(o) ? apriRicordiCollegati(data, collegate.get(o)) : cambiaScelta(data, gruppo.nome, o)),
+    }))) : '',
+    campo,
+    proposte);
 }
 
 // In Modifica: le voci di un gruppo di slider o di conteggi, da togliere o aggiungere.
@@ -1455,6 +1548,38 @@ function disegnaSezione(data, nome, gruppiSezione, scelte, posizione) {
       : [el('p', { className: 'sezione-riassunto', textContent: riassunto || 'Niente segnato' })]));
 }
 
+// In Oggi, il giorno prima (-1) o dopo (+1); mai oltre oggi. La pagina entra dal lato giusto.
+function spostaGiorno(giorni) {
+  const data = giornoMostrato || oggi();
+  const d = new Date(data + 'T00:00');
+  d.setDate(d.getDate() + giorni);
+  const nuova = dataDa(d.getFullYear(), d.getMonth(), d.getDate());
+  if (nuova > oggi()) return;
+  giornoMostrato = nuova === oggi() ? null : nuova;
+  disegnaOggi();
+  const pagina = $('pagina-oggi');
+  pagina.classList.remove('entra-da-destra', 'entra-da-sinistra');
+  void pagina.offsetWidth; // così l'animazione riparte anche se la classe è la stessa
+  pagina.classList.add(giorni > 0 ? 'entra-da-destra' : 'entra-da-sinistra');
+}
+
+// Lo swipe in Oggi: verso destra il giorno prima, verso sinistra il giorno dopo. Conta solo un
+// movimento deciso e più orizzontale che verticale, e non dentro a cose che si scorrono di lato.
+let inizioSwipe = null;
+$('pagina-oggi').addEventListener('touchstart', (e) => {
+  const t = e.touches[0];
+  inizioSwipe = e.touches.length === 1 && !e.target.closest('input, textarea, select, .chips, .ricordo-foto')
+    ? { x: t.clientX, y: t.clientY, quando: Date.now() } : null;
+}, { passive: true });
+$('pagina-oggi').addEventListener('touchend', (e) => {
+  if (!inizioSwipe || modificaGruppi) return;
+  const t = e.changedTouches[0];
+  const [dx, dy] = [t.clientX - inizioSwipe.x, t.clientY - inizioSwipe.y];
+  const veloce = Date.now() - inizioSwipe.quando < 600;
+  inizioSwipe = null;
+  if (veloce && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 2) spostaGiorno(dx > 0 ? -1 : 1);
+}, { passive: true });
+
 function disegnaOggi() {
   const data = giornoMostrato || oggi();
   const giornata = giornataDel(data);
@@ -1466,17 +1591,9 @@ function disegnaOggi() {
   const perSezione = new Map([...sezioniAttuali(), SEZIONE_ALTRO].map((s) => [s, []]));
   for (const g of gruppi) perSezione.get(sezioneDi(g)).push(g);
 
-  const spostati = (giorni) => {
-    const d = new Date(data + 'T00:00');
-    d.setDate(d.getDate() + giorni);
-    const nuova = dataDa(d.getFullYear(), d.getMonth(), d.getDate());
-    giornoMostrato = nuova === oggi() ? null : nuova;
-    disegnaOggi();
-  };
-
   $('pagina-oggi').replaceChildren(
     el('div', { className: 'oggi-giorno' },
-      el('button', { type: 'button', className: 'btn-testo', textContent: '‹', ariaLabel: 'Giorno prima', onclick: () => spostati(-1) }),
+      el('button', { type: 'button', className: 'btn-testo', textContent: '‹', ariaLabel: 'Giorno prima', onclick: () => spostaGiorno(-1) }),
       el('div', { className: 'oggi-titolo' },
         el('h2', { textContent: data === oggi() ? 'Oggi' : dataLeggibile(data) }),
         el('button', {
@@ -1486,7 +1603,7 @@ function disegnaOggi() {
           ariaLabel: 'Giornata particolarmente bella',
           onclick: () => salvaGiornata(data, { stella: !giornataBella(data) }),
         })),
-      el('button', { type: 'button', className: 'btn-testo', textContent: '›', ariaLabel: 'Giorno dopo', disabled: data >= oggi(), onclick: () => spostati(1) }),
+      el('button', { type: 'button', className: 'btn-testo', textContent: '›', ariaLabel: 'Giorno dopo', disabled: data >= oggi(), onclick: () => spostaGiorno(1) }),
     ),
     // Le sezioni vuote si vedono solo in Modifica, per poterci spostare dei gruppi.
     ...[...perSezione]
@@ -2387,24 +2504,26 @@ function disegnaMese(anno, mese, conRicordi) {
     griglia);
 }
 
-// Un giorno con ricordi o scelte: lo mostra nella timeline. Un giorno vuoto: apre un ricordo nuovo per quel giorno.
+// Un giorno con ricordi: li mostra nella griglia (e se è uno solo lo apre). Un giorno con solo
+// le scelte di Oggi: apre Oggi. Un giorno vuoto: apre un ricordo nuovo per quel giorno.
 function vaiAlGiorno(data) {
   const delGiorno = posts.filter((p) => p.data === data);
-  mostraPagina('diario');
-  if (!delGiorno.length && !giornataPiena(giornataDel(data))) {
-    apriModulo(null, data);
+  if (!delGiorno.length) {
+    if (giornataPiena(giornataDel(data))) apriGiorno(data);
+    else { mostraPagina('diario'); apriModulo(null, data); }
     return;
   }
-  if (filtroTag && !delGiorno.some((p) => p.tags.includes(filtroTag))) {
-    filtroTag = null; // il filtro lo nasconderebbe
-    disegnaFiltri();
-    disegnaTimeline();
+  if (filtroTag && !delGiorno.some((p) => p.tags.includes(filtroTag))) filtroTag = null; // il filtro lo nasconderebbe
+  disegnaFiltri();
+  mostraPagina('diario');
+  if (delGiorno.length === 1) { apriRicordo(delGiorno[0]); return; }
+  const caselle = [...document.querySelectorAll('.casella-ricordo')].filter((c) => c.dataset.data === data);
+  const sopra = document.querySelector('.testata').offsetHeight + 8; // la testata resta in cima e la coprirebbe
+  window.scrollTo({ top: caselle[0].getBoundingClientRect().top + window.scrollY - sopra, behavior: 'smooth' });
+  for (const c of caselle) {
+    c.classList.add('evidenziato');
+    setTimeout(() => c.classList.remove('evidenziato'), 1600);
   }
-  const riquadro = document.getElementById('giorno-' + data);
-  const sopra = document.querySelector('.testata').offsetHeight + 8; // la testata resta in cima e lo coprirebbe
-  window.scrollTo({ top: riquadro.getBoundingClientRect().top + window.scrollY - sopra, behavior: 'smooth' });
-  riquadro.classList.add('evidenziato');
-  setTimeout(() => riquadro.classList.remove('evidenziato'), 1600);
 }
 
 // ---------------------------------------------------------------------------
@@ -2956,6 +3075,8 @@ $('campo-raccolta').onchange = (e) => {
 };
 
 $('dlg-foto').onclick = () => $('dlg-foto').close();
+// Il ricordo aperto si chiude anche toccando fuori, dove c'è lo sfondo.
+$('dlg-ricordo').onclick = (e) => { if (e.target === $('dlg-ricordo')) $('dlg-ricordo').close(); };
 
 function mostraErrore(err) {
   console.error(err);
