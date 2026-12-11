@@ -483,19 +483,48 @@ function disegnaFiltri() {
 // testo. Un righino col mese separa i mesi. Toccando un quadrato il ricordo si apre (apriRicordo).
 const nFotoPost = (n) => (n === 1 ? '1 foto' : n + ' foto');
 
+// Il Diario ha due viste, come le schede di un profilo: la griglia dei ricordi e il filo degli
+// eventi. Si passa dall'una all'altra col selettore sotto i numeri o con uno swipe.
+let vistaDiario = 'griglia';
+
 function disegnaTimeline() {
   urlTimeline.forEach((u) => URL.revokeObjectURL(u));
   urlTimeline = [];
 
   const visibili = filtroTag ? posts.filter((p) => p.tags.includes(filtroTag)) : posts;
-  if (!visibili.length) {
-    $('timeline').replaceChildren(el('p', { className: 'vuoto', textContent: 'Ancora nessun ricordo. Tocca + per scrivere il primo.' }));
-    return;
-  }
   const foto = visibili.reduce((n, p) => n + p.foto.length, 0);
-  const giorni = new Set(visibili.map((p) => p.data)).size;
   const numero = (n, cosa) => el('div', { className: 'profilo-numero' }, el('strong', { textContent: String(n) }), el('span', { textContent: cosa }));
+  const scheda = (vista, icona, nome) => el('button', {
+    type: 'button',
+    className: 'scheda-diario' + (vistaDiario === vista ? ' attiva' : ''),
+    ariaLabel: nome,
+    ariaPressed: String(vistaDiario === vista),
+    onclick: () => cambiaVistaDiario(vista),
+  }, el('span', { className: 'scheda-icona', textContent: icona }), el('span', { textContent: nome }));
 
+  $('timeline').replaceChildren(
+    el('div', { className: 'profilo' },
+      numero(visibili.length, visibili.length === 1 ? 'ricordo' : 'ricordi'),
+      numero(foto, 'foto'),
+      numero(eventi.length, eventi.length === 1 ? 'evento' : 'eventi')),
+    el('div', { className: 'schede-diario' }, scheda('griglia', '▦', 'Ricordi'), scheda('filo', '〰', 'Timeline')),
+    vistaDiario === 'filo' ? disegnaTimelineForma() : disegnaGriglia(visibili));
+  if (vistaDiario === 'filo' && formaTimeline === 'anello') requestAnimationFrame(disegnaAnello);
+}
+
+function cambiaVistaDiario(vista) {
+  if (vista === vistaDiario) return;
+  vistaDiario = vista;
+  $('filtri').hidden = paginaAttuale !== 'diario' || vista !== 'griglia'; // i tag valgono per i ricordi
+  disegnaTimeline();
+  const pagina = $('timeline');
+  pagina.classList.remove('entra-da-destra', 'entra-da-sinistra');
+  void pagina.offsetWidth;
+  pagina.classList.add(vista === 'filo' ? 'entra-da-destra' : 'entra-da-sinistra');
+}
+
+function disegnaGriglia(visibili) {
+  if (!visibili.length) return el('p', { className: 'vuoto', textContent: 'Ancora nessun ricordo. Tocca + per scrivere il primo.' });
   const griglia = el('div', { className: 'griglia-diario' });
   let mese = '';
   let giornoPrima = '';
@@ -509,10 +538,412 @@ function disegnaTimeline() {
     giornoPrima = post.data;
     griglia.append(casella);
   }
-  $('timeline').replaceChildren(
-    el('div', { className: 'profilo' }, numero(visibili.length, visibili.length === 1 ? 'ricordo' : 'ricordi'), numero(foto, 'foto'), numero(giorni, giorni === 1 ? 'giorno' : 'giorni')),
-    griglia);
+  return griglia;
 }
+
+// Il filo degli eventi: dal più recente in alto, un filo che serpeggia da un lato all'altro e un
+// nodo per ogni evento, con accanto nome, date e luoghi. La distanza tra due nodi cresce col
+// tempo passato tra i due eventi (entro un minimo e un massimo), così il filo racconta anche i
+// vuoti. Il nodo mostra la prima foto dei ricordi collegati all'evento, se ce ne sono.
+// in pixel: la distanza tra due nodi va da minimo a massimo (alGiorno per ogni giorno tra i due),
+// più spazioMese quando cambia il mese, dove sta la sua etichetta
+const FILO = { primo: 110, minimo: 124, massimo: 240, alGiorno: 7, spazioMese: 48 };
+
+function disegnaFilo() {
+  const elenco = eventiRecenti();
+  if (!elenco.length) return el('p', { className: 'vuoto', textContent: 'Ancora nessun evento. Si aggiungono da Oggi (+ Evento) o scrivendo un ricordo.' });
+  const giorniTraDate = (a, b) => Math.round((new Date(a + 'T00:00') - new Date(b + 'T00:00')) / 86400000);
+  // Le posizioni: y cresce scendendo; i nodi vanno a sinistra e a destra a turno.
+  // meseNuovo: il mese (AAAA-MM) se il nodo è il primo di un mese, con sopra lo spazio per dirlo.
+  let y = FILO.primo;
+  let mese = '';
+  const nodi = elenco.map((evento, i) => {
+    const questo = fineDi(evento).slice(0, 7);
+    const meseNuovo = questo !== mese ? questo : '';
+    mese = questo;
+    let distanza = 0;
+    if (i > 0) {
+      distanza = Math.min(FILO.massimo, Math.max(FILO.minimo, giorniTraDate(elenco[i - 1].dal, fineDi(evento)) * FILO.alGiorno));
+      if (meseNuovo) distanza += FILO.spazioMese;
+      y += distanza;
+    }
+    return { evento, y, aSinistra: i % 2 === 0, meseNuovo, distanza: distanza || FILO.primo };
+  });
+  const altezza = y + 110;
+  const filo = el('div', { className: 'filo', style: `height: ${altezza}px` });
+
+  // Il filo: una curva morbida tra un nodo e l'altro (x in percentuale della larghezza).
+  const xDi = (nodo) => (nodo.aSinistra ? 18 : 82);
+  let tracciato = `M 50 0 C 50 ${FILO.primo / 2}, ${xDi(nodi[0])} ${FILO.primo / 2}, ${xDi(nodi[0])} ${nodi[0].y}`;
+  for (let k = 1; k < nodi.length; k++) {
+    const [a, b] = [nodi[k - 1], nodi[k]];
+    const mezzo = (a.y + b.y) / 2;
+    tracciato += ` C ${xDi(a)} ${mezzo}, ${xDi(b)} ${mezzo}, ${xDi(b)} ${b.y}`;
+  }
+  const ultimo = nodi[nodi.length - 1];
+  tracciato += ` C ${xDi(ultimo)} ${ultimo.y + 50}, 50 ${ultimo.y + 50}, 50 ${altezza}`;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'filo-disegno');
+  svg.setAttribute('viewBox', `0 0 100 ${altezza}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.innerHTML = `<defs><linearGradient id="filo-colore" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5fa2"/><stop offset="0.5" stop-color="#b04cff"/><stop offset="1" stop-color="#6a4cff"/></linearGradient></defs>`
+    + `<path d="${tracciato}" fill="none" stroke="url(#filo-colore)" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+  filo.append(svg);
+
+  // I mesi: un'etichetta a metà dello spazio sopra il primo nodo di ogni mese (per il primo
+  // nodo in cima alla pagina).
+  for (const nodo of nodi.filter((n) => n.meseNuovo)) {
+    filo.append(el('span', {
+      className: 'filo-mese',
+      style: `top: ${nodo === nodi[0] ? 8 : nodo.y - nodo.distanza / 2 - 10}px`,
+      textContent: new Date(nodo.meseNuovo + '-01T00:00').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' }),
+    }));
+  }
+
+  for (const { evento, y: alto, aSinistra } of nodi) {
+    const copertina = posts.find((p) => p.evento === evento.id && p.foto.length);
+    const nodo = el('span', { className: 'filo-nodo', style: `top: ${alto}px; left: ${aSinistra ? 18 : 82}%` });
+    if (copertina) {
+      const url = URL.createObjectURL(copertina.foto[0]);
+      urlTimeline.push(url);
+      nodo.append(el('img', { src: url, alt: '' }));
+    } else {
+      nodo.append(el('span', { textContent: (evento.nome.match(/\p{Extended_Pictographic}/u) || ['🗓️'])[0] }));
+    }
+    const giorni = giorniTraDate(fineDi(evento), evento.dal) + 1;
+    filo.append(nodo, el('button', {
+      type: 'button',
+      className: 'filo-scheda ' + (aSinistra ? 'a-destra' : 'a-sinistra'),
+      style: `top: ${alto}px`,
+      onclick: () => apriSchedaEvento(evento),
+    },
+    el('strong', { textContent: evento.nome }),
+    el('span', { className: 'filo-date', textContent: scriviDateEvento(evento) + (giorni > 1 ? ` · ${giorni} giorni` : '') }),
+    evento.luoghi.length ? el('span', { className: 'filo-luoghi', textContent: '📍 ' + evento.luoghi.join(', ') }) : ''));
+  }
+  return filo;
+}
+
+// La Timeline ha due forme: il filo e l'anello dell'anno.
+let formaTimeline = 'filo';
+function disegnaTimelineForma() {
+  const scelta = (forma, nome) => el('button', {
+    type: 'button',
+    className: 'chip' + (formaTimeline === forma ? ' attivo' : ''),
+    textContent: nome,
+    onclick: () => { formaTimeline = forma; disegnaTimeline(); },
+  });
+  return el('div', { className: 'timeline-forma' },
+    el('div', { className: 'chips timeline-scelta' }, scelta('filo', '〰 Filo'), scelta('anello', '◎ Anello')),
+    formaTimeline === 'anello' ? disegnaContenitoreAnello() : disegnaFilo());
+}
+
+// ---------------------------------------------------------------------------
+// L'anello dell'anno
+//
+// Come Simone vede l'anno (una sinestesia): un anello piatto che gira in senso orario, coi mesi
+// di larghezza diversa (gennaio-maggio stretti in alto, giugno-agosto quasi metà anello a destra
+// e in basso, settembre-dicembre a risalire a sinistra), guardato da un punto diverso a seconda
+// del periodo: a dicembre dall'alto, d'estate di sbieco (dall'alto a sinistra verso destra in
+// basso), a inizio anno stando sull'anello stesso e guardando avanti. Lo si disegna in 3D su un
+// canvas, a mano (niente librerie): una telecamera, una proiezione in prospettiva, i pezzi
+// dell'anello disegnati dal più lontano al più vicino. Trascinando il dito si scorrono i giorni
+// e la telecamera si sposta da sola. Gli eventi sono archi sull'anello nelle loro date.
+// I numeri qui sotto sono la prima versione, da aggiustare con Simone.
+// ---------------------------------------------------------------------------
+
+// Quanto spazio prende ogni mese, in parti dell'anello (si sommano a 1).
+const ANELLO_MESI = [0.034, 0.034, 0.034, 0.034, 0.034, 0.14, 0.15, 0.18, 0.09, 0.09, 0.09, 0.09]; // agosto un po' più grande
+const ANELLO_INIZIO = -30; // dove comincia gennaio, in gradi da mezzogiorno (-30 = le undici)
+const ANELLO_RAGGI = { dentro: 0.62, fuori: 1, eventi: 0.81 };
+// Il colore di ogni mese (tinta HSL): inverno blu, primavera verde, estate oro, autunno rosso.
+const ANELLO_TINTE = [215, 200, 150, 125, 95, 50, 40, 30, 18, 8, 330, 250];
+const NOMI_MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+
+let anelloData = null; // il giorno su cui si è, 'AAAA-MM-GG'; null = oggi
+let anelloTelecamera = null; // quella disegnata adesso, che insegue quella giusta per il giorno
+let anelloCorsa = 0; // l'animazione in corso
+
+const giorniDelMese = (anno, mese) => new Date(anno, mese + 1, 0).getDate();
+// Da una data all'angolo sull'anello (in gradi da mezzogiorno, orario).
+function angoloDi(data) {
+  const [anno, mese, giorno] = data.split('-').map(Number);
+  const prima = ANELLO_MESI.slice(0, mese - 1).reduce((a, b) => a + b, 0);
+  const parte = prima + ANELLO_MESI[mese - 1] * ((giorno - 0.5) / giorniDelMese(anno, mese - 1));
+  return ANELLO_INIZIO + parte * 360;
+}
+// Un punto sull'anello: x a destra, y in alto, z verso chi guarda dall'alto (in basso sullo schermo).
+function puntoAnello(gradi, raggio, altezza = 0) {
+  const a = (gradi * Math.PI) / 180;
+  return [Math.sin(a) * raggio, altezza, -Math.cos(a) * raggio];
+}
+
+// Dove sta la telecamera in un giorno: { occhio, guarda, su }. Due modi, scelti da Simone:
+//   'anno': segue l'anno. Gennaio-aprile sull'anello guardando avanti; d'estate di sbieco
+//     dall'alto a sinistra; a novembre-dicembre di nuovo di sbieco, ma da dentro l'anello,
+//     guardando il punto dell'anno su cui si è; in mezzo si passa morbidamente.
+//   'fissa': sempre di sbieco come d'estate, un po' più vicina, uguale per tutti i mesi.
+const ANELLO_VISTE = { anno: 'Segue l\'anno', fissa: 'Fissa' };
+let anelloVista = (() => { try { return localStorage.getItem('diario.anelloVista') || 'anno'; } catch { return 'anno'; } })();
+
+function telecameraDel(data) {
+  const [anno, mese, giorno] = data.split('-').map(Number);
+  const t = mese - 1 + (giorno - 1) / giorniDelMese(anno, mese - 1); // 0 = 1 gennaio, 12 = fine anno
+  const angolo = angoloDi(data);
+  const fissa = { occhio: [-1.3, 1.3, -1.2], guarda: [-0.02, 0, 0.0], su: [0, 1, 0] };
+  if (anelloVista === 'fissa') return fissa;
+  const dEstate = { occhio: [-1.45, 1.35, -1.3], guarda: [0.3, 0, 0.32], su: [0, 1, 0] };
+  const daDentro = { occhio: puntoAnello(angolo + 180, 0.15, 1.3), guarda: puntoAnello(angolo, 0.45, 0), su: [0, 1, 0] };
+  const sulDisco = { occhio: puntoAnello(angolo - 14, ANELLO_RAGGI.eventi, 0.16), guarda: puntoAnello(angolo + 38, ANELLO_RAGGI.eventi, 0), su: [0, 1, 0] };
+  const misto = (a, b, quanto) => {
+    const k = quanto * quanto * (3 - 2 * quanto); // partenza e arrivo dolci
+    const m = (p, q) => p.map((v, i) => v + (q[i] - v) * k);
+    return { occhio: m(a.occhio, b.occhio), guarda: m(a.guarda, b.guarda), su: m(a.su, b.su) };
+  };
+  const tra = (da, a) => Math.min(1, Math.max(0, (t - da) / (a - da)));
+  if (t < 0.3) return misto(daDentro, sulDisco, tra(-0.3, 0.3)); // a inizio gennaio si scende sull'anello
+  if (t < 4) return sulDisco; // gennaio-aprile: sull'anello
+  if (t < 5.2) return misto(sulDisco, dEstate, tra(4, 5.2)); // maggio: ci si alza di sbieco
+  if (t < 8) return dEstate; // giugno-agosto
+  if (t < 10) return misto(dEstate, daDentro, tra(8, 10)); // settembre-ottobre: si entra nell'anello
+  if (t < 11.7) return daDentro; // novembre-dicembre: da dentro, di sbieco
+  return misto(daDentro, sulDisco, tra(11.7, 12.3)); // fine dicembre: si scende verso gennaio
+}
+
+function cambiaVistaAnello(vista) {
+  anelloVista = vista;
+  try { localStorage.setItem('diario.anelloVista', vista); } catch { /* resta solo per ora */ }
+  disegnaTimeline();
+}
+
+function disegnaContenitoreAnello() {
+  const data = anelloData || oggi();
+  const anno = data.slice(0, 4);
+  const sposta = (giorni) => {
+    const d = new Date((anelloData || oggi()) + 'T00:00');
+    d.setDate(d.getDate() + giorni);
+    anelloData = dataDa(d.getFullYear(), d.getMonth(), d.getDate());
+    aggiornaAnello();
+  };
+  const tela = el('canvas', { id: 'anello', className: 'anello-tela' });
+  // Trascinare: un giorno ogni 4 pixel, in orizzontale.
+  let inizio = null;
+  tela.addEventListener('pointerdown', (e) => { inizio = { x: e.clientX, y: e.clientY, data: anelloData || oggi(), mosso: false }; tela.setPointerCapture(e.pointerId); });
+  tela.addEventListener('pointermove', (e) => {
+    if (!inizio) return;
+    const giorni = Math.round((e.clientX - inizio.x) / -4);
+    if (Math.abs(e.clientX - inizio.x) > 6) inizio.mosso = true;
+    const d = new Date(inizio.data + 'T00:00');
+    d.setDate(d.getDate() + giorni);
+    const nuova = dataDa(d.getFullYear(), d.getMonth(), d.getDate());
+    if (nuova !== anelloData) { anelloData = nuova; aggiornaAnello(); }
+  });
+  tela.addEventListener('pointerup', (e) => {
+    if (inizio && !inizio.mosso) toccaAnello(e);
+    inizio = null;
+  });
+  // Lo swipe del Diario non deve scattare mentre si gira l'anello.
+  tela.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+  tela.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
+  return el('div', { className: 'anello' },
+    el('div', { className: 'anello-testa' },
+      el('button', { type: 'button', className: 'btn-testo', textContent: '‹', ariaLabel: 'Una settimana prima', onclick: () => sposta(-7) }),
+      el('div', { className: 'anello-quando' },
+        el('strong', { id: 'anello-giorno', textContent: dataLeggibile(data) }),
+        el('span', { id: 'anello-vista', textContent: '' })),
+      el('button', { type: 'button', className: 'btn-testo', textContent: '›', ariaLabel: 'Una settimana dopo', onclick: () => sposta(7) })),
+    tela,
+    el('p', { className: 'nota anello-nota', textContent: `Trascina col dito per scorrere i giorni del ${anno}. Tocca un evento per aprirlo.` }),
+    el('div', { className: 'chips' },
+      el('button', { type: 'button', className: 'chip', textContent: 'Oggi', onclick: () => { anelloData = null; aggiornaAnello(); } }),
+      ...Object.entries(ANELLO_VISTE).map(([vista, nome]) => el('button', {
+        type: 'button',
+        className: 'chip' + (anelloVista === vista ? ' attivo' : ''),
+        textContent: '👁 ' + nome,
+        onclick: () => cambiaVistaAnello(vista),
+      }))));
+}
+
+function aggiornaAnello() {
+  const data = anelloData || oggi();
+  if ($('anello-giorno')) $('anello-giorno').textContent = dataLeggibile(data);
+  cancelAnimationFrame(anelloCorsa);
+  anelloCorsa = requestAnimationFrame(disegnaAnello);
+}
+
+// Le proiezioni dell'ultimo disegno, per capire cosa si tocca.
+let anelloToccabili = [];
+function toccaAnello(e) {
+  const r = e.target.getBoundingClientRect();
+  const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+  const vicino = anelloToccabili.map((t) => ({ ...t, d: Math.hypot(t.x - x, t.y - y) })).sort((a, b) => a.d - b.d)[0];
+  if (vicino && vicino.d < 26) apriSchedaEvento(vicino.evento);
+}
+
+function disegnaAnello() {
+  const tela = $('anello');
+  if (!tela || !tela.isConnected) return;
+  const data = anelloData || oggi();
+  const anno = Number(data.slice(0, 4));
+  const larga = tela.clientWidth;
+  const alta = tela.clientHeight;
+  const densita = window.devicePixelRatio || 1;
+  if (tela.width !== Math.round(larga * densita)) { tela.width = Math.round(larga * densita); tela.height = Math.round(alta * densita); }
+  const c = tela.getContext('2d');
+  c.setTransform(densita, 0, 0, densita, 0, 0);
+  c.clearRect(0, 0, larga, alta);
+
+  // La telecamera si avvicina a quella del giorno un po' per volta: così i cambi sono morbidi.
+  const giusta = telecameraDel(data);
+  const prima = anelloTelecamera || giusta;
+  const segui = (a, b) => a.map((v, i) => v + (b[i] - v) * 0.18);
+  anelloTelecamera = { occhio: segui(prima.occhio, giusta.occhio), guarda: segui(prima.guarda, giusta.guarda), su: segui(prima.su, giusta.su) };
+  const distanza = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+  const ancora = distanza(anelloTelecamera.occhio, giusta.occhio) + distanza(anelloTelecamera.guarda, giusta.guarda) > 0.002;
+
+  // Gli assi della telecamera.
+  const meno = (a, b) => a.map((v, i) => v - b[i]);
+  const per = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unita = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+  const punto = (a, b) => a.reduce((t, v, i) => t + v * b[i], 0);
+  const { occhio, guarda, su } = anelloTelecamera;
+  const avanti = unita(meno(guarda, occhio));
+  const destra = unita(per(avanti, su));
+  const sopra = per(destra, avanti);
+  const fuoco = Math.min(larga, alta) * 0.95;
+  const proietta = (p) => {
+    const v = meno(p, occhio);
+    const z = punto(v, avanti);
+    if (z < 0.03) return null; // dietro la telecamera
+    return { x: larga / 2 + (punto(v, destra) / z) * fuoco, y: alta / 2 - (punto(v, sopra) / z) * fuoco, z };
+  };
+  const scuro = matchMedia('(prefers-color-scheme: dark)').matches;
+
+  // I pezzi dell'anello: ogni mese tagliato in fette sottili, disegnate dalla più lontana.
+  const pezzi = [];
+  let gradi = ANELLO_INIZIO;
+  ANELLO_MESI.forEach((parte, mese) => {
+    const ampiezza = parte * 360;
+    const fette = Math.max(2, Math.ceil(ampiezza / 3));
+    for (let f = 0; f < fette; f++) {
+      const [a, b] = [gradi + (ampiezza * f) / fette, gradi + (ampiezza * (f + 1)) / fette];
+      const angoli = [puntoAnello(a, ANELLO_RAGGI.dentro), puntoAnello(a, ANELLO_RAGGI.fuori), puntoAnello(b, ANELLO_RAGGI.fuori), puntoAnello(b, ANELLO_RAGGI.dentro)];
+      const proiettati = angoli.map(proietta);
+      if (proiettati.some((p) => !p)) continue;
+      pezzi.push({ proiettati, z: proiettati.reduce((t, p) => t + p.z, 0) / 4, mese, pari: f % 2 });
+    }
+    gradi += ampiezza;
+  });
+  pezzi.sort((a, b) => b.z - a.z);
+  for (const { proiettati, mese } of pezzi) {
+    c.beginPath();
+    proiettati.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+    c.closePath();
+    c.fillStyle = `hsl(${ANELLO_TINTE[mese]} 70% ${scuro ? 42 : 72}% / 0.92)`;
+    c.fill();
+    c.strokeStyle = c.fillStyle;
+    c.lineWidth = 1;
+    c.stroke();
+  }
+
+  // I confini dei mesi e i loro nomi.
+  gradi = ANELLO_INIZIO;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  ANELLO_MESI.forEach((parte, mese) => {
+    const [a, b] = [proietta(puntoAnello(gradi, ANELLO_RAGGI.dentro, 0.002)), proietta(puntoAnello(gradi, ANELLO_RAGGI.fuori, 0.002))];
+    if (a && b) {
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y);
+      c.strokeStyle = scuro ? 'rgba(255,255,255,0.55)' : 'rgba(40,20,80,0.45)';
+      c.lineWidth = 1.5; c.stroke();
+    }
+    const nome = proietta(puntoAnello(gradi + (parte * 360) / 2, ANELLO_RAGGI.fuori + 0.1, 0));
+    if (nome && nome.z < 6) {
+      c.font = `700 ${Math.max(9, Math.min(15, 30 / nome.z))}px -apple-system, system-ui, sans-serif`;
+      c.fillStyle = scuro ? '#e9e3ff' : '#2a2050';
+      c.fillText(NOMI_MESI[mese], nome.x, nome.y);
+    }
+    gradi += parte * 360;
+  });
+
+  // Gli eventi dell'anno: un arco sull'anello dal primo all'ultimo giorno, e il nome.
+  anelloToccabili = [];
+  const scritte = []; // le scritte da mettere dopo, se non si sovrappongono
+  const inizioAnno = `${anno}-01-01`;
+  const fineAnno = `${anno}-12-31`;
+  const lontano = (e) => Math.abs(new Date(e.dal + 'T00:00') - new Date(data + 'T00:00'));
+  for (const evento of eventi.filter((e) => e.dal <= fineAnno && fineDi(e) >= inizioAnno).sort((a, b) => lontano(a) - lontano(b))) {
+    const da = angoloDi(evento.dal < inizioAnno ? inizioAnno : evento.dal);
+    const a = angoloDi(fineDi(evento) > fineAnno ? fineAnno : fineDi(evento));
+    const tratti = [];
+    for (let g = da; g <= a + 0.01; g += Math.max(0.5, (a - da) / 12)) tratti.push(proietta(puntoAnello(g, ANELLO_RAGGI.eventi, 0.01)));
+    if (tratti.length < 2) tratti.push(proietta(puntoAnello(a + 0.6, ANELLO_RAGGI.eventi, 0.01)));
+    const visibili = tratti.filter(Boolean);
+    if (!visibili.length) continue;
+    const vicino = visibili[0].z;
+    c.beginPath();
+    visibili.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+    c.lineCap = 'round';
+    c.lineWidth = Math.max(4, Math.min(12, 16 / vicino));
+    c.strokeStyle = scuro ? '#ffffff' : '#5b2bd9';
+    c.stroke();
+    const centro = visibili[Math.floor(visibili.length / 2)];
+    anelloToccabili.push({ x: centro.x, y: centro.y, evento });
+    if (centro.z < 5 && centro.x > -40 && centro.x < larga + 40) scritte.push({ centro, evento });
+  }
+  // Le scritte: dalla più vicina al giorno scelto; una che toccherebbe una già messa si salta.
+  const occupati = [];
+  for (const { centro, evento } of scritte) {
+    const grandezza = Math.max(10, Math.min(13, 22 / centro.z));
+    c.font = `600 ${grandezza}px -apple-system, system-ui, sans-serif`;
+    const testo = evento.nome.length > 24 ? evento.nome.slice(0, 23) + '…' : evento.nome;
+    const w = c.measureText(testo).width + 12;
+    const box = { x: centro.x - w / 2, y: centro.y - 24, w, h: grandezza + 7 };
+    if (occupati.some((o) => box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h)) continue;
+    occupati.push(box);
+    c.fillStyle = scuro ? 'rgba(20,14,40,0.82)' : 'rgba(255,255,255,0.9)';
+    c.beginPath();
+    c.roundRect(box.x, box.y, box.w, box.h, 8);
+    c.fill();
+    c.fillStyle = scuro ? '#f1edff' : '#1e1838';
+    c.fillText(testo, centro.x, box.y + box.h / 2);
+  }
+
+  // Il giorno su cui si è: un segnalino.
+  const qui = proietta(puntoAnello(angoloDi(data), (ANELLO_RAGGI.dentro + ANELLO_RAGGI.fuori) / 2, 0.02));
+  if (qui) {
+    c.beginPath();
+    c.arc(qui.x, qui.y, Math.max(4, Math.min(9, 12 / qui.z)), 0, Math.PI * 2);
+    c.fillStyle = '#ff5fa2';
+    c.fill();
+    c.lineWidth = 2;
+    c.strokeStyle = '#ffffff';
+    c.stroke();
+  }
+  if ($('anello-vista')) {
+    const [m, g] = [Number(data.slice(5, 7)), Number(data.slice(8))];
+    const t = m - 1 + g / 31;
+    $('anello-vista').textContent = anelloVista === 'fissa' ? 'vista fissa'
+      : t < 4 ? 'sull\'anello' : t < 5.2 ? 'ci si alza' : t < 8 ? 'di sbieco, d\'estate' : t < 10 ? 'si entra nell\'anello' : t < 11.7 ? 'da dentro l\'anello' : 'si scende verso gennaio';
+  }
+  if (ancora) anelloCorsa = requestAnimationFrame(disegnaAnello);
+}
+
+// Lo swipe nel Diario passa da una vista all'altra: verso sinistra il filo, verso destra la griglia.
+let inizioSwipeDiario = null;
+$('timeline').addEventListener('touchstart', (e) => {
+  const t = e.touches[0];
+  const dalBordo = t.clientX < 24 || t.clientX > window.innerWidth - 24;
+  inizioSwipeDiario = e.touches.length === 1 && !dalBordo ? { x: t.clientX, y: t.clientY, quando: Date.now() } : null;
+}, { passive: true });
+$('timeline').addEventListener('touchend', (e) => {
+  if (!inizioSwipeDiario) return;
+  const t = e.changedTouches[0];
+  const [dx, dy] = [t.clientX - inizioSwipeDiario.x, t.clientY - inizioSwipeDiario.y];
+  const veloce = Date.now() - inizioSwipeDiario.quando < 600;
+  inizioSwipeDiario = null;
+  if (veloce && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 2) cambiaVistaDiario(dx < 0 ? 'filo' : 'griglia');
+}, { passive: true });
 
 function casellaRicordo(post) {
   const casella = el('button', {
@@ -2636,7 +3067,7 @@ function mostraPagina(pagina) {
   paginaAttuale = pagina;
   for (const [nome, { elemento }] of Object.entries(PAGINE)) $(elemento).hidden = nome !== pagina;
   for (const [nome, pulsante] of pulsantiPagine) pulsante.classList.toggle('attiva', nome === pagina);
-  $('filtri').hidden = pagina !== 'diario';
+  $('filtri').hidden = pagina !== 'diario' || vistaDiario !== 'griglia';
   $('btn-nuovo').hidden = pagina !== 'diario';
   disegnaPagina();
   // Il calendario parte dal fondo, dove c'è il mese corrente.

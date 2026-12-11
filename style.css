@@ -1245,3 +1245,97 @@ body {
 .chip-con-x button { border: 0; background: none; color: inherit; font: inherit; padding: 0 4px; }
 #luogo-proposti:empty { display: none; }
 .campo-impostazione { width: 100%; border: 1px solid var(--bordo); border-radius: 12px; background: var(--carta); padding: 9px 12px; font-size: 16px; }
+
+/* ===================================================================
+   Diario: le due viste (griglia e filo degli eventi)
+   =================================================================== */
+.schede-diario { display: flex; margin: 0 -16px 6px; border-bottom: 1px solid var(--bordo); }
+.scheda-diario {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 9px 0 8px;
+  color: var(--testo-tenue);
+  font-size: 14px;
+  font-weight: 600;
+}
+.scheda-icona { font-size: 17px; line-height: 1; }
+.scheda-diario.attiva { color: var(--testo); border-bottom-color: var(--accento); }
+#timeline.entra-da-destra { animation: entra-da-destra 0.22s ease-out; }
+#timeline.entra-da-sinistra { animation: entra-da-sinistra 0.22s ease-out; }
+
+/* Il filo: il disegno sotto, nodi e schede sopra, messi in posizione dal codice */
+.filo { position: relative; margin: 0 -4px; }
+.filo-disegno { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 2px 6px rgba(176, 76, 255, 0.35)); }
+.filo-nodo {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  overflow: hidden;
+  border: 3px solid var(--carta-piena);
+  border-radius: 50%;
+  background: var(--gradiente);
+  box-shadow: 0 6px 16px -6px rgba(106, 76, 255, 0.7);
+  font-size: 22px;
+}
+.filo-nodo img { width: 100%; height: 100%; object-fit: cover; }
+.filo-scheda {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 60%;
+  transform: translateY(-50%);
+  border: 1px solid var(--bordo);
+  border-radius: 16px;
+  padding: 9px 12px;
+  background: var(--carta);
+  backdrop-filter: var(--vetro);
+  -webkit-backdrop-filter: var(--vetro);
+  box-shadow: var(--ombra);
+  color: var(--testo);
+  text-align: left;
+}
+.filo-scheda.a-destra { left: 33%; }
+.filo-scheda.a-sinistra { right: 33%; text-align: right; align-items: flex-end; }
+.filo-scheda strong { font-size: 15px; line-height: 1.25; }
+.filo-date { font-size: 12px; font-weight: 600; color: var(--accento); }
+.filo-luoghi { font-size: 12px; color: var(--testo-tenue); }
+.filo-mese {
+  position: absolute;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--carta-piena) 85%, transparent);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--testo-tenue);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+/* La Timeline: filo o anello */
+.timeline-forma { display: flex; flex-direction: column; gap: 10px; }
+.timeline-scelta { justify-content: center; }
+.anello { display: flex; flex-direction: column; gap: 8px; }
+.anello-testa { display: flex; align-items: center; justify-content: space-between; }
+.anello-quando { display: flex; flex-direction: column; align-items: center; }
+.anello-quando strong { font-size: 16px; }
+.anello-quando strong::first-letter { text-transform: uppercase; }
+.anello-quando span { font-size: 12px; color: var(--testo-tenue); }
+.anello-tela { width: 100%; height: min(115vw, 470px); touch-action: none; border-radius: var(--raggio); background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--carta-piena) 70%, transparent), transparent 75%); }
+.anello-nota { margin: 0; text-align: center; }
+.anello .chips { justify-content: center; }
