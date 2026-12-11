@@ -61,7 +61,9 @@ function driveAccedi(chiede) {
     state: attesa,
   });
   if (!chiede) parametri.set('prompt', 'none');
-  location.assign(`${DRIVE_ACCESSO}?${parametri}`);
+  // replace e non assign: la pagina di Google non deve restare nella cronologia, se no il gesto
+  // "indietro" ci riporta e il diario si ricarica.
+  location.replace(`${DRIVE_ACCESSO}?${parametri}`);
 }
 
 // Il rinnovo silenzioso porta via la pagina per un attimo: si tenta solo se Google

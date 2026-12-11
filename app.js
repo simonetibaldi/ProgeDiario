@@ -254,12 +254,16 @@ function disegnaTimeline() {
 
   const griglia = el('div', { className: 'griglia-diario' });
   let mese = '';
+  let giornoPrima = '';
   for (const post of visibili) {
     if (post.data.slice(0, 7) !== mese) {
       mese = post.data.slice(0, 7);
       griglia.append(el('h2', { className: 'griglia-mese', textContent: new Date(post.data + 'T00:00').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' }) }));
     }
-    griglia.append(casellaRicordo(post));
+    const casella = casellaRicordo(post);
+    if (post.data !== giornoPrima) casella.classList.add('primo-del-giorno'); // il primo quadrato di ogni giorno
+    giornoPrima = post.data;
+    griglia.append(casella);
   }
   $('timeline').replaceChildren(
     el('div', { className: 'profilo' }, numero(visibili.length, visibili.length === 1 ? 'ricordo' : 'ricordi'), numero(foto, 'foto'), numero(giorni, giorni === 1 ? 'giorno' : 'giorni')),
@@ -279,6 +283,7 @@ function casellaRicordo(post) {
     urlTimeline.push(url);
     casella.append(el('img', { src: url, alt: '', loading: 'lazy' }));
     if (post.foto.length > 1) casella.append(el('span', { className: 'casella-segno', textContent: '❐', title: nFotoPost(post.foto.length) }));
+    casella.append(el('span', { className: 'casella-data-foto', textContent: new Date(post.data + 'T00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) }));
   } else {
     casella.append(
       el('span', { className: 'casella-data', textContent: new Date(post.data + 'T00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) }),
@@ -370,6 +375,98 @@ function apriModulo(post = null, giorno = oggi(), raccolta = '') {
   disegnaTagModulo();
   disegnaUmoreModulo();
   $('dlg-post').showModal();
+  modulOriginale = firmaModulo();
+}
+
+// La bozza: mentre si scrive, quello che c'è nel modulo resta da parte, così se la pagina si
+// ricarica (iPhone a volte lo fa tornando dalla libreria foto) il ricordo riparte da lì. Le
+// scritte stanno in localStorage, le foto in un database a parte (`diario-bozza`, che non va sul
+// Drive né nel backup), come byte: i File si ricreano alla ripresa (vedi la nota in CLAUDE.md
+// sui File letti da IndexedDB). Si butta salvando, annullando o eliminando.
+const CHIAVE_BOZZA = 'diario.bozza';
+const dbBozza = new Promise((resolve, reject) => {
+  const req = indexedDB.open('diario-bozza', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('foto');
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+async function fotoBozza(modo, operazione) {
+  const db = await dbBozza;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('foto', modo);
+    const req = operazione(tx.objectStore('foto'));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+// Quello che c'è nel modulo, foto escluse (servono a capire se è cambiato qualcosa).
+function statoModulo() {
+  return {
+    id: inModifica ? inModifica.id : null,
+    data: $('campo-data').value,
+    ora: $('campo-ora').value,
+    testo: $('campo-testo').value,
+    tags: formTags,
+    umore: formUmore,
+    raccolta: formRaccolta,
+    campi: formCampi,
+  };
+}
+let modulOriginale = ''; // lo stato all'apertura, con le foto, per sapere se si è cambiato qualcosa
+const firmaModulo = () => JSON.stringify({ ...statoModulo(), foto: formFoto.map((f) => f.name + f.size) });
+const moduloCambiato = () => $('dlg-post').open && firmaModulo() !== modulOriginale;
+
+let ultimaFotoBozza = '';
+async function salvaBozza() {
+  if (!$('dlg-post').open) return;
+  if (!moduloCambiato()) { dimenticaBozza(); return; }
+  try { localStorage.setItem(CHIAVE_BOZZA, JSON.stringify(statoModulo())); } catch { /* senza localStorage niente bozza */ }
+  // Le foto si riscrivono solo quando cambiano.
+  const quali = formFoto.map((f) => f.name + f.size).join('|');
+  if (quali === ultimaFotoBozza) return;
+  ultimaFotoBozza = quali;
+  try {
+    const foto = await Promise.all(formFoto.map(async (f) => ({ nome: f.name, dati: await f.arrayBuffer() })));
+    await fotoBozza('readwrite', (st) => st.put(foto, 'bozza'));
+  } catch (err) { console.error(err); }
+}
+function dimenticaBozza() {
+  try { localStorage.removeItem(CHIAVE_BOZZA); } catch { /* niente */ }
+  ultimaFotoBozza = '';
+  fotoBozza('readwrite', (st) => st.delete('bozza')).catch(console.error);
+}
+// All'apertura (dopo il PIN): se c'è una bozza riapre il modulo con quello che c'era.
+async function riprendiBozza() {
+  let bozza;
+  try { bozza = JSON.parse(localStorage.getItem(CHIAVE_BOZZA)); } catch { return; }
+  if (!bozza || $('dlg-post').open) return;
+  const post = bozza.id ? posts.find((p) => p.id === bozza.id) : null;
+  if (bozza.id && !post) { dimenticaBozza(); return; } // il ricordo nel frattempo è stato eliminato
+  let foto = null;
+  try { foto = await fotoBozza('readonly', (st) => st.get('bozza')); } catch (err) { console.error(err); }
+  mostraPagina('diario');
+  apriModulo(post, bozza.data || oggi(), bozza.raccolta);
+  $('campo-ora').value = bozza.ora;
+  $('campo-testo').value = bozza.testo;
+  formTags = bozza.tags || [];
+  formUmore = bozza.umore || '';
+  formCampi = bozza.campi || {};
+  if (foto) {
+    formFoto = foto.map((f) => new File([f.dati], f.nome, { type: 'image/jpeg' }));
+    ultimaFotoBozza = formFoto.map((f) => f.name + f.size).join('|');
+  }
+  disegnaRaccoltaModulo();
+  disegnaTagModulo();
+  disegnaUmoreModulo();
+  disegnaAnteprime();
+  $('dlg-titolo').textContent += ' · ripreso';
+}
+
+// Annulla (o Esc): se si è cambiato qualcosa chiede prima, perché si butta tutto.
+function annullaModulo() {
+  if (moduloCambiato() && !confirm(inModifica ? 'Buttare le modifiche a questo ricordo?' : 'Buttare quello che hai scritto?')) return;
+  chiudiModulo();
 }
 
 // La raccolta dell'archivio e i suoi campi; "Solo diario" vuol dire nessuna.
@@ -410,6 +507,7 @@ function campiCompilati() {
 }
 
 function chiudiModulo() {
+  dimenticaBozza();
   $('dlg-post').close();
   urlAnteprime.forEach((u) => URL.revokeObjectURL(u));
   urlAnteprime = [];
@@ -427,7 +525,7 @@ function disegnaAnteprime() {
         type: 'button',
         textContent: '×',
         ariaLabel: 'Rimuovi foto',
-        onclick: () => { formFoto.splice(i, 1); disegnaAnteprime(); },
+        onclick: () => { formFoto.splice(i, 1); disegnaAnteprime(); salvaBozza(); },
       }),
     );
   }));
@@ -1568,7 +1666,8 @@ function spostaGiorno(giorni) {
 let inizioSwipe = null;
 $('pagina-oggi').addEventListener('touchstart', (e) => {
   const t = e.touches[0];
-  inizioSwipe = e.touches.length === 1 && !e.target.closest('input, textarea, select, .chips, .ricordo-foto')
+  const dalBordo = t.clientX < 24 || t.clientX > window.innerWidth - 24; // lì c'è il gesto "indietro" del sistema
+  inizioSwipe = e.touches.length === 1 && !dalBordo && !e.target.closest('input, textarea, select, .chips, .ricordo-foto')
     ? { x: t.clientX, y: t.clientY, quando: Date.now() } : null;
 }, { passive: true });
 $('pagina-oggi').addEventListener('touchend', (e) => {
@@ -2142,6 +2241,7 @@ function mostraBlocco() {
     if (await improntaDi(sale, pinScritto) === impronta) {
       $('blocco').hidden = true;
       document.removeEventListener('keydown', tastiera);
+      riprendiBozza();
       return;
     }
     pallini.classList.add('sbagliato');
@@ -3015,8 +3115,20 @@ $('btn-nuovo').onclick = () => apriModulo();
 $('btn-menu').onclick = () => $('dlg-menu').showModal();
 // Toccare fuori dal menu (sull'ombra) lo chiude.
 $('dlg-menu').onclick = (e) => { if (e.target === $('dlg-menu')) $('dlg-menu').close(); };
-$('btn-annulla').onclick = chiudiModulo;
-$('dlg-post').addEventListener('cancel', (e) => { e.preventDefault(); chiudiModulo(); });
+$('btn-annulla').onclick = annullaModulo;
+// Esc (o il gesto per chiudere) sul modulo vale come Annulla. Attenzione: anche il campo delle
+// foto manda un 'cancel' quando si chiude la libreria senza sceglierne, e arriva fin qui:
+// quello va ignorato, se no si perdeva quello che si stava scrivendo.
+$('dlg-post').addEventListener('cancel', (e) => {
+  if (e.target !== $('dlg-post')) return;
+  e.preventDefault();
+  annullaModulo();
+});
+
+// Ogni cambiamento nel modulo aggiorna la bozza (appena dopo, quando i tocchi hanno fatto effetto).
+$('form-post').addEventListener('input', () => setTimeout(salvaBozza));
+$('form-post').addEventListener('click', () => setTimeout(salvaBozza));
+$('form-post').addEventListener('change', () => setTimeout(salvaBozza));
 
 $('form-post').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -3045,6 +3157,7 @@ $('campo-foto').addEventListener('change', async (e) => {
     }
   }
   disegnaAnteprime();
+  salvaBozza(); // le foto appena scelte vanno subito nella bozza
 });
 
 // Tornando sul diario da un'altra app o scheda ci si riallinea col deposito.
@@ -3090,10 +3203,24 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 // Permette di aprire il diario senza rete. Esiste solo su HTTPS e su localhost.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
 
+// Il gesto "indietro" (scorrere dal bordo sinistro su iPhone) non deve portare fuori dal diario,
+// dove c'erano per esempio le pagine di Google del rinnovo, che lo ricaricavano (e chiedevano
+// il PIN). C'è sempre una voce in più nella cronologia: "indietro" la consuma, la si rimette e
+// si fa la cosa che ci si aspetta: chiudere quello che è aperto, o in Oggi il giorno prima.
+history.pushState({ diario: true }, '');
+window.addEventListener('popstate', () => {
+  history.pushState({ diario: true }, '');
+  for (const id of ['dlg-foto', 'dlg-ricordo', 'dlg-menu', 'dlg-backup', 'dlg-cartella']) {
+    if ($(id).open) { $(id).close(); return; }
+  }
+  if ($('dlg-post').open) return; // il modulo si chiude solo con Annulla o Salva
+  if (paginaAttuale === 'oggi') spostaGiorno(-1);
+});
+
 disegnaMenu();
 mostraPagina('home');
 // Finché non si sa se c'è un PIN la pagina resta nascosta (classe in-apertura, in index.html).
 ricarica()
-  .then(() => { if (pinAttivo()) mostraBlocco(); })
+  .then(() => { if (pinAttivo()) mostraBlocco(); else riprendiBozza(); })
   .catch(mostraErrore)
   .finally(() => document.body.classList.remove('in-apertura'));

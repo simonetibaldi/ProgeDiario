@@ -54,6 +54,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Niente zoom col doppio tocco (su iPhone due tocchi veloci ingrandivano); il pizzico resta */
+* { touch-action: manipulation; }
 
 html { -webkit-text-size-adjust: 100%; }
 
@@ -564,6 +566,23 @@ button { cursor: pointer; }
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 .casella-raccolta { top: auto; bottom: 5px; text-shadow: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4)); }
+/* La data sulle foto: una pillola in alto a sinistra, solo sul primo quadrato di ogni giorno */
+.casella-data-foto { display: none; }
+.primo-del-giorno .casella-data-foto {
+  display: block;
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(20, 12, 40, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
 /* Il giorno scelto dal calendario si illumina per un attimo */
 .casella-ricordo.evidenziato { box-shadow: inset 0 0 0 3px var(--accento); }
 
