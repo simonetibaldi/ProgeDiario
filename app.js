@@ -177,6 +177,7 @@ function conNome(foto, data) {
 let posts = [];
 let eliminati = []; // segnaposto dei ricordi eliminati
 let giornate = []; // quello che è stato segnato giorno per giorno
+let eventi = []; // viaggi, feste...: vedi la sezione Eventi
 let impostazioniGruppi = null; // i gruppi personalizzati; null finché si usano quelli di base
 let filtroTag = null;
 
@@ -210,6 +211,7 @@ async function ricarica() {
   if (await correggiTag(tutti)) return ricarica();
   eliminati = tutti.filter((p) => p.eliminato);
   giornate = tutti.filter((p) => p.tipo === 'giornata');
+  eventi = tutti.filter((p) => p.tipo === 'evento');
   impostazioniGruppi = tutti.find((p) => p.tipo === 'gruppi') || null;
   posts = tutti.filter((p) => !p.eliminato && !p.tipo);
   posts.sort((a, b) => b.data.localeCompare(a.data) || b.ora.localeCompare(a.ora) || b.creato - a.creato);
@@ -218,6 +220,248 @@ async function ricarica() {
   disegnaPagina();
   aggiornaStatoBackup();
   codaCopia = codaCopia.then(sincronizza);
+}
+
+// ---------------------------------------------------------------------------
+// Eventi
+//
+// Un evento (un viaggio, una festa, un capodanno) è una scheda a sé nello stesso archivio:
+//   { id: 'evento-…', tipo: 'evento', nome, dal: 'AAAA-MM-GG', al: 'AAAA-MM-GG', luoghi: [], foto: [], creato, modificato }
+// Vale per tutti i giorni da `dal` ad `al` (uguali se dura un giorno), senza segnarli uno per uno.
+// Un ricordo ci si collega con `evento: id` (vedi il modulo). Viaggia col deposito e col backup
+// come le giornate. Si sceglie o si crea sempre col pannello (apriSceltaEvento), da Oggi e dal
+// modulo; si modifica con la scheda (apriSchedaEvento).
+// ---------------------------------------------------------------------------
+
+const GRUPPO_EVENTI = 'Eventi'; // il gruppo di Oggi dove si vedono e si aggiungono
+const eventoDi = (id) => eventi.find((e) => e.id === id);
+const fineDi = (evento) => evento.al || evento.dal;
+const eventiDel = (data) => eventi.filter((e) => e.dal <= data && data <= fineDi(e));
+const eventiRecenti = () => [...eventi].sort((a, b) => b.dal.localeCompare(a.dal));
+
+// "14 nov 2026", "12–15 nov 2026", "30 nov – 2 dic 2026", "31 dic 2025 – 1 gen 2026"
+function scriviDateEvento(evento) {
+  const scritta = (data, opzioni) => new Date(data + 'T00:00').toLocaleDateString('it-IT', opzioni);
+  const fine = fineDi(evento);
+  const completa = { day: 'numeric', month: 'short', year: 'numeric' };
+  if (fine === evento.dal) return scritta(fine, completa);
+  if (evento.dal.slice(0, 7) === fine.slice(0, 7)) return `${Number(evento.dal.slice(8))}–${scritta(fine, completa)}`;
+  const stessoAnno = evento.dal.slice(0, 4) === fine.slice(0, 4);
+  return `${scritta(evento.dal, stessoAnno ? { day: 'numeric', month: 'short' } : completa)} – ${scritta(fine, completa)}`;
+}
+const descriviEvento = (evento) => [scriviDateEvento(evento), evento.luoghi.join(', ')].filter(Boolean).join(' · ');
+
+function salvaEvento(evento) {
+  const salvato = { ...evento, modificato: Date.now() };
+  eventi = [...eventi.filter((e) => e.id !== evento.id), salvato];
+  registra(salvato);
+  disegnaPagina();
+  return salvato;
+}
+
+// Eliminare un evento è una scelta esplicita (dalla scheda): come per i ricordi resta un
+// segnaposto, così l'eliminazione arriva agli altri dispositivi. I ricordi collegati restano.
+function eliminaEvento(evento) {
+  if (!confirm(`Eliminare l'evento «${evento.nome}»? I ricordi restano, solo non saranno più collegati.`)) return false;
+  const segnaposto = { id: evento.id, eliminato: true, modificato: Date.now() };
+  eventi = eventi.filter((e) => e.id !== evento.id);
+  eliminati = [...eliminati, segnaposto];
+  registra(segnaposto);
+  disegnaPagina();
+  return true;
+}
+
+const barraEvento = (titolo, destra = el('span')) => el('div', { className: 'dlg-barra' },
+  el('button', { type: 'button', className: 'btn-testo', textContent: 'Chiudi', onclick: () => $('dlg-evento').close() }),
+  el('h2', { textContent: titolo }),
+  destra);
+
+// Il pannello per scegliere un evento: si cerca per nome o luogo; a campo vuoto ci sono prima
+// quelli del giorno, poi i più recenti; in fondo si crea un evento nuovo col nome scritto.
+//   data: il giorno di cui si parla; attuale: l'id già scelto (si può togliere)
+//   scegli(evento | null): chiamata con la scelta
+function apriSceltaEvento({ data, attuale = '', scegli }) {
+  const campo = el('input', {
+    type: 'text',
+    className: 'ricerca-campo',
+    placeholder: 'Cerca, o scrivi il nome di uno nuovo',
+    autocomplete: 'off',
+    autocapitalize: 'sentences',
+    enterKeyHint: 'done',
+  });
+  const elenco = el('div', { className: 'eventi-elenco' });
+  const prendi = (evento) => { $('dlg-evento').close(); scegli(evento); };
+  const riga = (evento) => el('button', { type: 'button', className: 'evento-riga' + (evento.id === attuale ? ' scelto' : ''), onclick: () => prendi(evento) },
+    el('strong', { textContent: evento.nome + (evento.id === attuale ? ' ✓' : '') }),
+    el('span', { textContent: descriviEvento(evento) }));
+  const titolo = (testo) => el('h3', { className: 'eventi-titolo', textContent: testo });
+  const trovati = () => {
+    const cercato = campo.value.trim().toLowerCase();
+    return eventiRecenti().filter((e) => e.nome.toLowerCase().includes(cercato) || e.luoghi.some((l) => l.toLowerCase().includes(cercato)));
+  };
+  const nuovo = () => apriSchedaEvento(null, { nome: maiuscolaIniziale(campo.value.trim()), dal: data, al: data, poi: scegli });
+  const aggiorna = () => {
+    const scritto = campo.value.trim();
+    const blocchi = [];
+    if (scritto) {
+      blocchi.push(...trovati().slice(0, 12).map(riga));
+    } else {
+      const delGiorno = eventiDel(data);
+      if (delGiorno.length) blocchi.push(titolo('In questo giorno'), ...delGiorno.map(riga));
+      const altri = eventiRecenti().filter((e) => !delGiorno.includes(e)).slice(0, 8);
+      if (altri.length) blocchi.push(titolo(delGiorno.length ? 'Altri, dai più recenti' : 'I più recenti'), ...altri.map(riga));
+    }
+    blocchi.push(el('button', { type: 'button', className: 'btn-secondario evento-nuovo', textContent: scritto ? `+ Nuovo evento «${maiuscolaIniziale(scritto)}»` : '+ Nuovo evento', onclick: nuovo }));
+    if (attuale) blocchi.push(el('button', { type: 'button', className: 'btn-testo evento-togli', textContent: 'Togli l\'evento', onclick: () => prendi(null) }));
+    elenco.replaceChildren(...blocchi);
+  };
+  campo.oninput = aggiorna;
+  // Invio: se ne resta uno solo che corrisponde lo prende, se no ne crea uno nuovo con quel nome.
+  campo.onkeydown = (e) => {
+    if (e.key !== 'Enter' || !campo.value.trim()) return;
+    e.preventDefault();
+    const quali = trovati();
+    if (quali.length === 1) prendi(quali[0]);
+    else nuovo();
+  };
+  aggiorna();
+  $('evento-contenuto').replaceChildren(barraEvento('Evento'), el('div', { className: 'evento-corpo' }, campo, elenco));
+  if (!$('dlg-evento').open) $('dlg-evento').showModal();
+  document.activeElement.blur();
+}
+
+// La scheda di un evento, per crearlo (evento null) o cambiarlo: nome, date, luoghi.
+//   nome, dal, al: per uno nuovo, come parte; poi(evento): chiamata dopo il salvataggio
+function apriSchedaEvento(evento, { nome = '', dal = oggi(), al = dal, poi } = {}) {
+  const base = evento || { id: 'evento-' + nuovoId(), tipo: 'evento', nome, dal, al, luoghi: [], foto: [], creato: Date.now() };
+  let luoghi = [...base.luoghi];
+  const campoNome = el('input', { type: 'text', value: base.nome, placeholder: 'Per esempio: Viaggio a…', autocapitalize: 'sentences' });
+  const campoDal = el('input', { type: 'date', value: base.dal });
+  const campoAl = el('input', { type: 'date', value: fineDi(base) });
+  const piuGiorni = el('input', { type: 'checkbox', checked: fineDi(base) !== base.dal });
+  const rigaAl = el('label', { className: 'campo', hidden: !piuGiorni.checked }, el('span', { textContent: 'Fino al' }), campoAl);
+  piuGiorni.onchange = () => {
+    rigaAl.hidden = !piuGiorni.checked;
+    if (piuGiorni.checked && campoAl.value <= campoDal.value) campoAl.value = campoDal.value;
+  };
+  // I luoghi: chip, un campo e sotto quelli già usati in altri eventi.
+  const sceltiLuoghi = el('div', { className: 'chips' });
+  const campoLuogo = el('input', { type: 'text', placeholder: 'Aggiungi un luogo e premi Invio', autocomplete: 'off', autocapitalize: 'sentences', enterKeyHint: 'done' });
+  const propostiLuoghi = el('div', { className: 'chips suggeriti' });
+  const tuttiILuoghi = tuttiILuoghiUsati();
+  const aggiungiLuogo = (luogo) => {
+    const pulito = maiuscolaIniziale(luogo.trim().replace(/\s+/g, ' '));
+    if (pulito && !luoghi.some((l) => stessoNome(l, pulito))) luoghi.push(tuttiILuoghi.find((l) => stessoNome(l, pulito)) || pulito);
+    campoLuogo.value = '';
+    disegnaLuoghi();
+  };
+  const disegnaLuoghi = () => {
+    sceltiLuoghi.replaceChildren(...luoghi.map((l) => el('button', { type: 'button', className: 'chip attivo', textContent: '📍 ' + l + ' ×', onclick: () => { luoghi = luoghi.filter((x) => x !== l); disegnaLuoghi(); } })));
+    const cercato = campoLuogo.value.trim().toLowerCase();
+    propostiLuoghi.replaceChildren(...tuttiILuoghi.filter((l) => !luoghi.includes(l) && l.toLowerCase().includes(cercato)).slice(0, 6)
+      .map((l) => el('button', { type: 'button', className: 'chip', textContent: '📍 ' + l, onclick: () => aggiungiLuogo(l) })));
+  };
+  campoLuogo.oninput = disegnaLuoghi;
+  campoLuogo.onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); aggiungiLuogo(campoLuogo.value); }
+  };
+  disegnaLuoghi();
+
+  const salva = () => {
+    const nomeScritto = campoNome.value.trim().replace(/\s+/g, ' ');
+    if (!nomeScritto) { alert('Dai un nome all\'evento.'); return; }
+    if (campoLuogo.value.trim()) aggiungiLuogo(campoLuogo.value); // un luogo scritto ma non confermato vale comunque
+    let [inizio, fine] = [campoDal.value || oggi(), piuGiorni.checked ? campoAl.value || campoDal.value : campoDal.value || oggi()];
+    if (fine < inizio) [inizio, fine] = [fine, inizio];
+    const salvato = salvaEvento({ ...base, nome: maiuscolaIniziale(nomeScritto), dal: inizio, al: fine, luoghi });
+    $('dlg-evento').close();
+    if (poi) poi(salvato);
+  };
+  $('evento-contenuto').replaceChildren(
+    barraEvento(evento ? 'Modifica evento' : 'Nuovo evento', el('button', { type: 'button', className: 'btn-primario', textContent: 'Salva', onclick: salva })),
+    el('div', { className: 'evento-corpo' },
+      el('label', { className: 'campo' }, el('span', { textContent: 'Nome' }), campoNome),
+      el('label', { className: 'campo' }, el('span', { textContent: 'Data' }), campoDal),
+      el('label', { className: 'evento-piu-giorni' }, piuGiorni, ' Dura più giorni'),
+      rigaAl,
+      el('div', { className: 'campo' }, el('span', { textContent: 'Luoghi' }), sceltiLuoghi, campoLuogo, propostiLuoghi),
+      evento ? el('button', { type: 'button', className: 'btn-pericolo', textContent: 'Elimina evento', onclick: () => { if (eliminaEvento(evento)) $('dlg-evento').close(); } }) : ''));
+  if (!$('dlg-evento').open) $('dlg-evento').showModal();
+  if (!evento && !nome) campoNome.focus();
+  else document.activeElement.blur();
+}
+
+// In Oggi il gruppo Eventi mostra gli eventi che comprendono il giorno e "+ Evento".
+function disegnaEventiOggi(data) {
+  const delGiorno = eventiDel(data);
+  return el('div', { className: 'ricerca' },
+    delGiorno.length ? el('div', { className: 'eventi-del-giorno' }, ...delGiorno.map((evento) => el('button', {
+      type: 'button',
+      className: 'evento-riga scelto',
+      onclick: () => apriSchedaEvento(evento),
+    }, el('strong', { textContent: '🗓️ ' + evento.nome }), el('span', { textContent: descriviEvento(evento) })))) : '',
+    el('div', { className: 'chips' }, el('button', {
+      type: 'button',
+      className: 'chip chip-aggiungi',
+      textContent: '+ Evento',
+      onclick: () => apriSceltaEvento({ data, scegli: (evento) => evento && aggiungiGiornoAEvento(evento, data) }),
+    })));
+}
+
+// Scelto in Oggi un evento che non comprende quel giorno: lo si allunga fino a lì (chiedendo).
+function aggiungiGiornoAEvento(evento, data) {
+  if (evento.dal <= data && data <= fineDi(evento)) return;
+  const dal = data < evento.dal ? data : evento.dal;
+  const al = data > fineDi(evento) ? data : fineDi(evento);
+  if (!confirm(`«${evento.nome}» comprenderà anche questo giorno: ${scriviDateEvento({ dal, al })}. Va bene?`)) return;
+  salvaEvento({ ...evento, dal, al });
+}
+
+// Nel modulo del ricordo: l'evento e il luogo.
+//
+// Evento: un ricordo nuovo in un giorno con un evento solo nasce collegato (Simone lo toglie se
+// non c'entra); con più eventi li propone; si sceglie col solito pannello. `evento: id` nel post.
+// Luogo: un testo, con i suggerimenti presi da ricordi ed eventi; per un ricordo nuovo parte dal
+// luogo "di solito" scelto in Impostazioni (`impostazioniGruppi.luogo`, nei dati e non nel
+// codice). Se il ricordo è collegato a un evento e il luogo è scritto o cambiato apposta, al
+// salvataggio entra anche tra i luoghi dell'evento. Un ricordo nuovo collegato a un evento parte
+// dal primo luogo dell'evento invece che da quello di solito.
+let formEvento = '';
+function disegnaEventoModulo() {
+  const data = $('campo-data').value || oggi();
+  const evento = formEvento ? eventoDi(formEvento) : null;
+  const scegli = () => apriSceltaEvento({ data, attuale: formEvento, scegli: (e) => { formEvento = e ? e.id : ''; disegnaEventoModulo(); salvaBozza(); } });
+  const proposti = evento ? [] : eventiDel(data);
+  $('evento-modulo').replaceChildren(
+    evento ? el('span', { className: 'chip attivo chip-con-x' },
+      el('button', { type: 'button', textContent: '🗓️ ' + evento.nome, onclick: scegli }),
+      el('button', { type: 'button', textContent: '×', ariaLabel: 'Togli l\'evento', onclick: togliEventoModulo })) : '',
+    ...proposti.map((p) => el('button', { type: 'button', className: 'chip chip-nuova', textContent: '🗓️ ' + p.nome + '?', onclick: () => { formEvento = p.id; disegnaEventoModulo(); salvaBozza(); } })),
+    evento ? '' : el('button', { type: 'button', className: 'chip chip-aggiungi', textContent: proposti.length ? 'Un altro…' : '+ Collega a un evento', onclick: scegli }));
+}
+
+// Togliendo l'evento da un ricordo nuovo, il luogo preso dall'evento (se non è stato toccato)
+// torna quello di solito.
+function togliEventoModulo() {
+  if (!inModifica && $('campo-luogo').value === luogoIniziale) {
+    $('campo-luogo').value = luogoDiSolito();
+    luogoIniziale = $('campo-luogo').value;
+  }
+  formEvento = '';
+  disegnaEventoModulo();
+  disegnaLuogoModulo();
+  salvaBozza();
+}
+
+const luogoDiSolito = () => (impostazioniGruppi && impostazioniGruppi.luogo) || '';
+const tuttiILuoghiUsati = () => [...new Set([...posts.map((p) => p.luogo).filter(Boolean), ...eventi.flatMap((e) => e.luoghi), luogoDiSolito()].filter(Boolean))];
+let luogoIniziale = ''; // quello che c'era aprendo il modulo: se resta quello, non si aggiunge all'evento
+function disegnaLuogoModulo() {
+  const scritto = $('campo-luogo').value.trim().toLowerCase();
+  $('luogo-proposti').replaceChildren(...tuttiILuoghiUsati()
+    .filter((l) => l.toLowerCase() !== scritto && (!scritto || l.toLowerCase().includes(scritto)))
+    .slice(0, 5)
+    .map((l) => el('button', { type: 'button', className: 'chip', textContent: '📍 ' + l, onclick: () => { $('campo-luogo').value = l; disegnaLuogoModulo(); salvaBozza(); } })));
 }
 
 // ---------------------------------------------------------------------------
@@ -317,6 +561,13 @@ function apriRicordo(post) {
 // Le scritte di un ricordo aperto: raccolta, testo, umore e tag.
 function disegnaPost(post) {
   const corpo = el('div', { className: 'post-corpo' });
+  // Il luogo e l'evento a cui è collegato (toccandolo si apre la sua scheda).
+  const evento = post.evento && eventoDi(post.evento);
+  if (post.luogo || evento) {
+    corpo.append(el('div', { className: 'post-dove' },
+      post.luogo ? el('span', { textContent: '📍 ' + post.luogo }) : '',
+      evento ? el('button', { type: 'button', onclick: () => apriSchedaEvento(evento) }, el('strong', { textContent: '🗓️ ' + evento.nome })) : ''));
+  }
   // Un ricordo dell'archivio dice in che raccolta sta, e porta lì.
   if (post.raccolta) {
     corpo.append(el('p', { className: 'post-raccolta' },
@@ -360,6 +611,13 @@ function apriModulo(post = null, giorno = oggi(), raccolta = '') {
   formUmore = post ? post.umore : '';
   formRaccolta = post ? post.raccolta || '' : raccolta;
   formCampi = post ? { ...post.campi } : {};
+  // Un ricordo nuovo in un giorno con un evento solo ci nasce già collegato.
+  const delGiorno = eventiDel(post ? post.data : giorno);
+  formEvento = post ? post.evento || '' : (delGiorno.length === 1 ? delGiorno[0].id : '');
+  // Il luogo di un ricordo nuovo: quello dell'evento in corso, se ne ha; se no quello di solito.
+  const eventoScelto = formEvento && eventoDi(formEvento);
+  $('campo-luogo').value = post ? post.luogo || '' : (eventoScelto && eventoScelto.luoghi[0]) || luogoDiSolito();
+  luogoIniziale = $('campo-luogo').value;
 
   $('dlg-titolo').textContent = post ? 'Modifica ricordo' : 'Nuovo ricordo';
   $('campo-data').value = post ? post.data : giorno;
@@ -374,6 +632,8 @@ function apriModulo(post = null, giorno = oggi(), raccolta = '') {
   disegnaRaccoltaModulo();
   disegnaTagModulo();
   disegnaUmoreModulo();
+  disegnaEventoModulo();
+  disegnaLuogoModulo();
   $('dlg-post').showModal();
   modulOriginale = firmaModulo();
 }
@@ -411,6 +671,8 @@ function statoModulo() {
     umore: formUmore,
     raccolta: formRaccolta,
     campi: formCampi,
+    evento: formEvento,
+    luogo: $('campo-luogo').value,
   };
 }
 let modulOriginale = ''; // lo stato all'apertura, con le foto, per sapere se si è cambiato qualcosa
@@ -452,6 +714,8 @@ async function riprendiBozza() {
   formTags = bozza.tags || [];
   formUmore = bozza.umore || '';
   formCampi = bozza.campi || {};
+  formEvento = bozza.evento || '';
+  $('campo-luogo').value = bozza.luogo ?? $('campo-luogo').value;
   if (foto) {
     formFoto = foto.map((f) => new File([f.dati], f.nome, { type: 'image/jpeg' }));
     ultimaFotoBozza = formFoto.map((f) => f.name + f.size).join('|');
@@ -459,6 +723,8 @@ async function riprendiBozza() {
   disegnaRaccoltaModulo();
   disegnaTagModulo();
   disegnaUmoreModulo();
+  disegnaEventoModulo();
+  disegnaLuogoModulo();
   disegnaAnteprime();
   $('dlg-titolo').textContent += ' · ripreso';
 }
@@ -612,6 +878,7 @@ async function salvaModulo() {
 
   const adesso = Date.now();
   const data = $('campo-data').value || oggi();
+  const luogo = maiuscolaIniziale($('campo-luogo').value.trim().replace(/\s+/g, ' '));
   await salvaPost({
     id: inModifica ? inModifica.id : nuovoId(),
     data,
@@ -620,11 +887,16 @@ async function salvaModulo() {
     tags: formTags,
     umore: formUmore,
     ...(formRaccolta ? { raccolta: formRaccolta, campi } : {}),
+    ...(formEvento && eventoDi(formEvento) ? { evento: formEvento } : {}),
+    ...(luogo ? { luogo } : {}),
     foto: conNome(formFoto, data),
     creato: inModifica ? inModifica.creato : adesso,
     modificato: adesso,
   });
   aggiungiAlGruppoUmore(formUmore);
+  // Il luogo scritto apposta entra anche tra quelli dell'evento collegato.
+  const evento = formEvento && eventoDi(formEvento);
+  if (evento && luogo && luogo !== luogoIniziale && !evento.luoghi.some((l) => stessoNome(l, luogo))) salvaEvento({ ...evento, luoghi: [...evento.luoghi, luogo] });
   chiudiModulo();
   await ricarica();
 }
@@ -839,7 +1111,7 @@ let codaSalvataggi = Promise.resolve(); // i tocchi si salvano uno alla volta, n
 let attesaSincronizzazione = null;
 
 const giornataDel = (data) => giornate.find((g) => g.data === data);
-const recordDellaGiornata = () => [...giornate, ...(impostazioniGruppi ? [impostazioniGruppi] : [])];
+const recordDellaGiornata = () => [...giornate, ...eventi, ...(impostazioniGruppi ? [impostazioniGruppi] : [])];
 const stessoNome = (a, b) => a.toLowerCase() === b.toLowerCase();
 const giornataPiena = (giornata) => !!giornata && (Object.keys(giornata.scelte).length > 0 || !!giornata.stella);
 const giornataBella = (data) => !!(giornataDel(data) || {}).stella;
@@ -1411,6 +1683,7 @@ function corpoDelGruppo(data, gruppo, scelte, figli, contenuto) {
 function disegnaScelte(data, gruppo, scelte, aperto) {
   const collegate = scelteDaRicordi(data).get(gruppo.nome) || new Map();
   const scelteQui = [...new Set([...collegate.keys(), ...(scelte[gruppo.nome] || [])])];
+  if (gruppo.nome === GRUPPO_EVENTI && !modificaGruppi) return disegnaEventiOggi(data);
   if (gruppo.ricerca && !modificaGruppi) return disegnaRicerca(data, gruppo, scelteQui, collegate);
   // Da chiuso si vede una riga sola: le opzioni scelte stanno davanti, così restano visibili.
   const opzioni = aperto
@@ -2026,7 +2299,11 @@ function rigaScomparto(nome, valore, parte) {
 
 // I numeri che si vedono da chiuso: di un gruppo che contiene conteggi quelli,
 // degli altri le volte. I voti si vedono solo da aperto.
+// Gli eventi che toccano almeno un giorno del periodo
+const eventiDelPeriodo = (s) => eventi.filter((e) => e.dal <= s.giorni[s.giorni.length - 1] && fineDi(e) >= s.giorni[0]);
+
 function numeriDelGruppo(s, gruppo) {
+  if (gruppo.nome === GRUPPO_EVENTI) return [[conIcona(gruppo.nome, nomeMostrato(gruppo)), eventiDelPeriodo(s).length]];
   const conteggi = [gruppo, ...figliDi(gruppo)].filter((g) => g.tipo === 'conteggio' && postoInHome(g) !== 'nascosto');
   if (conteggi.length) {
     const righe = conteggi.map((g) => [conIcona(g.nome), s.conteggi.get(g.nome) || 0]);
@@ -2038,6 +2315,10 @@ function numeriDelGruppo(s, gruppo) {
 
 // Da aperto: le sottocategorie di un gruppo.
 function righeDelGruppo(s, gruppo, mente) {
+  if (gruppo.nome === GRUPPO_EVENTI) {
+    return eventiDelPeriodo(s).sort((a, b) => b.dal.localeCompare(a.dal))
+      .map((e) => rigaScomparto('🗓️ ' + e.nome, scriviDateEvento(e)));
+  }
   if (gruppo.tipo === 'conteggio') {
     const giorni = s.riassunti.filter((r) => r.conteggi.some(([g, n]) => g.nome === gruppo.nome && n)).length;
     const n = s.conteggi.get(gruppo.nome) || 0;
@@ -2292,6 +2573,17 @@ function disegnaImpostazioni() {
       el('div', { className: 'chips' },
         el('button', { type: 'button', className: 'btn-secondario', textContent: pinAttivo() ? 'Cambia PIN' : 'Scegli un PIN', onclick: () => scegliPin().catch(mostraErrore) }),
         pinAttivo() ? el('button', { type: 'button', className: 'btn-secondario', textContent: 'Togli PIN', onclick: togliPin }) : '')),
+    el('section', { className: 'impostazione' },
+      el('h3', { textContent: '📍 Luogo di solito' }),
+      el('p', { className: 'nota', textContent: 'Un ricordo nuovo parte da questo luogo; lo cambi quando sei altrove.' }),
+      el('input', {
+        type: 'text',
+        className: 'campo-impostazione',
+        value: luogoDiSolito(),
+        placeholder: 'Per esempio la tua città',
+        autocapitalize: 'sentences',
+        onchange: (e) => salvaImpostazioni({ luogo: maiuscolaIniziale(e.target.value.trim().replace(/\s+/g, ' ')) }),
+      })),
     el('section', { className: 'impostazione' },
       el('h3', { textContent: '🏠 Home' }),
       el('p', { className: 'nota', textContent: 'Ogni gruppo compare nello scomparto della sua sezione, a meno che sia nascosto. I gruppi di voti nel benessere contano anche nel suo calcolo.' }),
@@ -3125,8 +3417,14 @@ $('dlg-post').addEventListener('cancel', (e) => {
   annullaModulo();
 });
 
+// Il pannello degli eventi si chiude anche toccando fuori.
+$('dlg-evento').onclick = (e) => { if (e.target === $('dlg-evento')) $('dlg-evento').close(); };
+
 // Ogni cambiamento nel modulo aggiorna la bozza (appena dopo, quando i tocchi hanno fatto effetto).
 $('form-post').addEventListener('input', () => setTimeout(salvaBozza));
+$('campo-luogo').addEventListener('input', disegnaLuogoModulo);
+// Cambiando la data del ricordo cambiano gli eventi da proporre.
+$('campo-data').addEventListener('change', disegnaEventoModulo);
 $('form-post').addEventListener('click', () => setTimeout(salvaBozza));
 $('form-post').addEventListener('change', () => setTimeout(salvaBozza));
 
@@ -3210,7 +3508,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 history.pushState({ diario: true }, '');
 window.addEventListener('popstate', () => {
   history.pushState({ diario: true }, '');
-  for (const id of ['dlg-foto', 'dlg-ricordo', 'dlg-menu', 'dlg-backup', 'dlg-cartella']) {
+  for (const id of ['dlg-foto', 'dlg-evento', 'dlg-ricordo', 'dlg-menu', 'dlg-backup', 'dlg-cartella']) {
     if ($(id).open) { $(id).close(); return; }
   }
   if ($('dlg-post').open) return; // il modulo si chiude solo con Annulla o Salva
