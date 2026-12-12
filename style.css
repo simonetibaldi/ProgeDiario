@@ -827,17 +827,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 .stat-mese-colonna { width: 100%; border-radius: 4px 4px 0 0; background: var(--accento); }
 .stat-mese-nome { font-size: 11px; color: var(--testo-tenue); }
 
-/* Calendario */
+/* Calendario (scheda del Diario): come l'archivio delle storie, una miniatura nei giorni con ricordi */
 
-.pagina-calendario {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 16px 16px calc(90px + env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-.pagina-calendario > .btn-secondario { align-self: center; }
+.calendario { display: flex; flex-direction: column; gap: 22px; padding: 8px 0 4px; }
 
 .mese-titolo {
   margin: 0 0 8px;
@@ -851,17 +843,61 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 .mese-intestazione { font-size: 12px; color: var(--testo-tenue); }
 
 .giorno-cal {
-  aspect-ratio: 1;
-  border: 2px solid transparent;
-  border-radius: 50%;
+  position: relative;
+  aspect-ratio: 3 / 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
   background: none;
   padding: 0;
-  font-size: 15px;
+  color: var(--testo);
+  font-size: 14px;
 }
-.giorno-cal.oggi { font-weight: 700; color: var(--accento); }
-/* Giorni con almeno un ricordo: cerchiati */
-.giorno-cal.con-ricordi { border-color: var(--accento); }
+.giorno-cal.oggi .giorno-cal-numero { font-weight: 800; color: var(--accento); }
+.giorno-cal.oggi:not(.con-ricordi) { box-shadow: inset 0 0 0 1.5px var(--accento); }
 .giorno-cal:disabled { color: var(--testo-tenue); opacity: 0.4; cursor: default; }
+
+/* Un giorno con ricordi: la foto (o un po' di testo) e il numero sopra, in bianco */
+.giorno-cal.con-ricordi { background: var(--carta-piena); box-shadow: inset 0 0 0 1px var(--bordo); }
+.giorno-cal img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.giorno-cal-testo {
+  position: absolute;
+  inset: 4px 3px auto;
+  font-size: 7.5px;
+  line-height: 1.2;
+  text-align: left;
+  color: var(--testo-tenue);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.giorno-cal-numero { position: relative; }
+.giorno-cal.con-ricordi .giorno-cal-numero {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 3px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.giorno-cal:has(img) .giorno-cal-numero { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7); }
+.giorno-cal-quanti {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 14px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+}
 
 /* Foto prese dalla cartella photos/ */
 

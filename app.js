@@ -483,8 +483,9 @@ function disegnaFiltri() {
 // testo. Un righino col mese separa i mesi. Toccando un quadrato il ricordo si apre (apriRicordo).
 const nFotoPost = (n) => (n === 1 ? '1 foto' : n + ' foto');
 
-// Il Diario ha due viste, come le schede di un profilo: la griglia dei ricordi e il filo degli
-// eventi. Si passa dall'una all'altra col selettore sotto i numeri o con uno swipe.
+// Il Diario ha tre viste, come le schede di un profilo: il calendario, la griglia dei ricordi e il
+// filo degli eventi. Si passa dall'una all'altra col selettore sotto i numeri o con uno swipe.
+const VISTE_DIARIO = ['calendario', 'griglia', 'filo']; // nell'ordine delle schede
 let vistaDiario = 'griglia';
 
 function disegnaTimeline() {
@@ -507,20 +508,21 @@ function disegnaTimeline() {
       numero(visibili.length, visibili.length === 1 ? 'ricordo' : 'ricordi'),
       numero(foto, 'foto'),
       numero(eventi.length, eventi.length === 1 ? 'evento' : 'eventi')),
-    el('div', { className: 'schede-diario' }, scheda('griglia', '▦', 'Ricordi'), scheda('filo', '〰', 'Timeline')),
-    vistaDiario === 'filo' ? disegnaTimelineForma() : disegnaGriglia(visibili));
+    el('div', { className: 'schede-diario' }, scheda('calendario', '▤', 'Calendario'), scheda('griglia', '▦', 'Ricordi'), scheda('filo', '〰', 'Timeline')),
+    vistaDiario === 'filo' ? disegnaTimelineForma() : vistaDiario === 'calendario' ? disegnaCalendario() : disegnaGriglia(visibili));
   if (vistaDiario === 'filo' && formaTimeline === 'anello') requestAnimationFrame(disegnaAnello);
 }
 
 function cambiaVistaDiario(vista) {
   if (vista === vistaDiario) return;
+  const avanti = VISTE_DIARIO.indexOf(vista) > VISTE_DIARIO.indexOf(vistaDiario);
   vistaDiario = vista;
   $('filtri').hidden = paginaAttuale !== 'diario' || vista !== 'griglia'; // i tag valgono per i ricordi
   disegnaTimeline();
   const pagina = $('timeline');
   pagina.classList.remove('entra-da-destra', 'entra-da-sinistra');
   void pagina.offsetWidth;
-  pagina.classList.add(vista === 'filo' ? 'entra-da-destra' : 'entra-da-sinistra');
+  pagina.classList.add(avanti ? 'entra-da-destra' : 'entra-da-sinistra');
 }
 
 function disegnaGriglia(visibili) {
@@ -929,7 +931,7 @@ function disegnaAnello() {
   if (ancora) anelloCorsa = requestAnimationFrame(disegnaAnello);
 }
 
-// Lo swipe nel Diario passa da una vista all'altra: verso sinistra il filo, verso destra la griglia.
+// Lo swipe nel Diario passa da una vista all'altra: verso sinistra la scheda dopo, verso destra quella prima.
 let inizioSwipeDiario = null;
 $('timeline').addEventListener('touchstart', (e) => {
   const t = e.touches[0];
@@ -942,7 +944,9 @@ $('timeline').addEventListener('touchend', (e) => {
   const [dx, dy] = [t.clientX - inizioSwipeDiario.x, t.clientY - inizioSwipeDiario.y];
   const veloce = Date.now() - inizioSwipeDiario.quando < 600;
   inizioSwipeDiario = null;
-  if (veloce && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 2) cambiaVistaDiario(dx < 0 ? 'filo' : 'griglia');
+  if (!veloce || Math.abs(dx) <= 70 || Math.abs(dx) <= Math.abs(dy) * 2) return;
+  const vista = VISTE_DIARIO[VISTE_DIARIO.indexOf(vistaDiario) + (dx < 0 ? 1 : -1)];
+  if (vista) cambiaVistaDiario(vista);
 }, { passive: true });
 
 function casellaRicordo(post) {
@@ -3043,7 +3047,7 @@ function disegnaImpostazioni() {
 //
 // Ogni pagina ha il suo elemento e la sua funzione di disegno. Si ridisegna solo quella
 // mostrata, perché la timeline ha le foto. Le pagine principali stanno sia nella barra in
-// basso sia nel menu laterale (☰); calendario e impostazioni solo nel menu.
+// basso sia nel menu laterale (☰); impostazioni solo nel menu. Il calendario è una scheda del Diario.
 // ---------------------------------------------------------------------------
 
 const PAGINE = {
@@ -3052,7 +3056,6 @@ const PAGINE = {
   diario: { elemento: 'timeline', disegna: disegnaTimeline, nome: 'Diario', icona: '📖' },
   archivio: { elemento: 'pagina-archivio', disegna: disegnaArchivio, nome: 'Archivio', icona: '🗂️' },
   statistiche: { elemento: 'pagina-statistiche', disegna: disegnaStatistiche, nome: 'Statistiche', icona: '📊' },
-  calendario: { elemento: 'pagina-calendario', disegna: disegnaCalendario, nome: 'Calendario', icona: '📅' },
   impostazioni: { elemento: 'pagina-impostazioni', disegna: disegnaImpostazioni, nome: 'Impostazioni', icona: '⚙️' },
 };
 const PAGINE_PRINCIPALI = ['home', 'oggi', 'diario', 'archivio', 'statistiche'];
@@ -3070,8 +3073,7 @@ function mostraPagina(pagina) {
   $('filtri').hidden = pagina !== 'diario' || vistaDiario !== 'griglia';
   $('btn-nuovo').hidden = pagina !== 'diario';
   disegnaPagina();
-  // Il calendario parte dal fondo, dove c'è il mese corrente.
-  window.scrollTo(0, pagina === 'calendario' ? document.documentElement.scrollHeight : 0);
+  window.scrollTo(0, 0);
 }
 
 // Quello che succede toccando una pagina nella barra o nel menu.
@@ -3262,45 +3264,32 @@ function disegnaTagScelto(tag) {
 // ---------------------------------------------------------------------------
 // Calendario
 //
-// I mesi uno sotto l'altro, dal più vecchio in alto al corrente in fondo; si
-// apre in fondo e si scorre in su per andare indietro. I giorni con ricordi
-// sono cerchiati; quelli futuri non si toccano.
+// Una scheda del Diario, come l'archivio delle storie di Instagram: i mesi uno sotto l'altro,
+// dal corrente in alto fino a quello del primo ricordo. Un giorno con ricordi mostra in piccolo
+// la foto di uno di loro (o l'inizio del testo, se nessuno ha foto) col numero sopra; gli altri
+// solo il numero. I giorni futuri non si toccano.
 // ---------------------------------------------------------------------------
 
 const NOMI_GIORNI = ['L', 'M', 'M', 'G', 'V', 'S', 'D'];
-const MESI_IN_PIU = 12; // quanti mesi aggiunge "Mesi precedenti"
-
-let mesiIndietro = 12; // quanti mesi mostrare prima del corrente (almeno fino al primo ricordo)
 
 function disegnaCalendario() {
   const adesso = new Date();
   const primo = posts.length ? posts[posts.length - 1].data : oggi(); // posts va dal più recente
   const [annoPrimo, mesePrimo] = primo.split('-').map(Number);
   const mesiDalPrimo = (adesso.getFullYear() - annoPrimo) * 12 + adesso.getMonth() + 1 - mesePrimo;
-  mesiIndietro = Math.max(mesiIndietro, mesiDalPrimo);
 
-  const conRicordi = new Set(posts.map((p) => p.data));
-  const mesi = [];
-  for (let i = mesiIndietro; i >= 0; i--) {
-    mesi.push(disegnaMese(adesso.getFullYear(), adesso.getMonth() - i, conRicordi));
+  const delGiorno = new Map(); // data -> ricordi, dal più recente
+  for (const p of posts) {
+    if (!delGiorno.has(p.data)) delGiorno.set(p.data, []);
+    delGiorno.get(p.data).push(p);
   }
-  $('pagina-calendario').replaceChildren(
-    el('button', { type: 'button', className: 'btn-secondario', textContent: 'Mesi precedenti', onclick: altriMesi }),
-    ...mesi,
-  );
-}
-
-// Aggiunge mesi in cima senza far saltare la vista.
-function altriMesi() {
-  const pagina = document.documentElement;
-  const dalFondo = pagina.scrollHeight - window.scrollY;
-  mesiIndietro += MESI_IN_PIU;
-  disegnaCalendario();
-  window.scrollTo(0, pagina.scrollHeight - dalFondo);
+  const mesi = [];
+  for (let i = 0; i <= Math.max(0, mesiDalPrimo); i++) mesi.push(disegnaMese(adesso.getFullYear(), adesso.getMonth() - i, delGiorno));
+  return el('div', { className: 'calendario' }, ...mesi);
 }
 
 // mese può uscire da 0-11 (per esempio -3): Date lo riporta nell'anno giusto.
-function disegnaMese(anno, mese, conRicordi) {
+function disegnaMese(anno, mese, delGiorno) {
   const inizio = new Date(anno, mese, 1);
   anno = inizio.getFullYear();
   mese = inizio.getMonth();
@@ -3314,13 +3303,25 @@ function disegnaMese(anno, mese, conRicordi) {
   const giorniNelMese = new Date(anno, mese + 1, 0).getDate();
   for (let g = 1; g <= giorniNelMese; g++) {
     const data = dataDa(anno, mese, g);
-    griglia.append(el('button', {
+    const ricordi = delGiorno.get(data) || [];
+    const giorno = el('button', {
       type: 'button',
-      className: 'giorno-cal' + (conRicordi.has(data) ? ' con-ricordi' : '') + (data === oggiStr ? ' oggi' : ''),
-      textContent: g,
+      className: 'giorno-cal' + (ricordi.length ? ' con-ricordi' : '') + (data === oggiStr ? ' oggi' : ''),
+      ariaLabel: dataLeggibile(data) + (ricordi.length ? ' · ' + (ricordi.length === 1 ? '1 ricordo' : ricordi.length + ' ricordi') : ''),
       disabled: data > oggiStr,
       onclick: () => vaiAlGiorno(data),
-    }));
+    });
+    const conFoto = ricordi.find((p) => p.foto.length);
+    if (conFoto) {
+      const url = URL.createObjectURL(conFoto.foto[0]);
+      urlTimeline.push(url);
+      giorno.append(el('img', { src: url, alt: '', loading: 'lazy' }));
+    } else if (ricordi.length) {
+      giorno.append(el('span', { className: 'giorno-cal-testo', textContent: titoloDi(ricordi[0]) || '…' }));
+    }
+    giorno.append(el('span', { className: 'giorno-cal-numero', textContent: g }));
+    if (ricordi.length > 1) giorno.append(el('span', { className: 'giorno-cal-quanti', textContent: ricordi.length }));
+    griglia.append(giorno);
   }
 
   return el('section', { className: 'mese' },
@@ -3341,6 +3342,7 @@ function vaiAlGiorno(data) {
   disegnaFiltri();
   mostraPagina('diario');
   if (delGiorno.length === 1) { apriRicordo(delGiorno[0]); return; }
+  if (vistaDiario !== 'griglia') { vistaDiario = 'griglia'; $('filtri').hidden = false; disegnaTimeline(); }
   const caselle = [...document.querySelectorAll('.casella-ricordo')].filter((c) => c.dataset.data === data);
   const sopra = document.querySelector('.testata').offsetHeight + 8; // la testata resta in cima e la coprirebbe
   window.scrollTo({ top: caselle[0].getBoundingClientRect().top + window.scrollY - sopra, behavior: 'smooth' });
