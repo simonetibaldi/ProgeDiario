@@ -81,8 +81,9 @@ async function salvaPost(post) {
 // Utilità
 // ---------------------------------------------------------------------------
 
-const FOTO_LATO_MAX = 1600;
-const FOTO_QUALITA = 0.85;
+// Dal 13 dicembre 2026 (prima 1600 e 0.85): circa metà del peso, sul telefono quasi uguale.
+const FOTO_LATO_MAX = 1280;
+const FOTO_QUALITA = 0.75;
 
 const $ = (id) => document.getElementById(id);
 
@@ -163,6 +164,40 @@ function ridimensionaFoto(file) {
     };
     img.src = url;
   });
+}
+
+// Riduce una volta le foto già salvate alle misure di adesso, con lo stesso nome. I ricordi non
+// cambiano e `modificato` resta com'è, quindi verso il deposito non parte niente: sul Drive restano
+// le copie grandi (lì le foto non si sovrascrivono mai). Si fa da Impostazioni, su ogni
+// dispositivo. Una foto che non scende almeno del 10% resta com'è; un ricordo cambiato nel
+// frattempo (per esempio arrivato dal Drive) si salta.
+async function riduciFoto(stato) {
+  const conFoto = posts.filter((p) => p.foto.length);
+  const mb = (byte) => numeroLeggibile(arrotonda(byte / 1048576)) + ' MB';
+  const prima = somma(conFoto.flatMap((p) => p.foto.map((f) => f.size)));
+  const quante = conFoto.reduce((n, p) => n + p.foto.length, 0);
+  if (!confirm(`Ridurre ${quante} foto (${mb(prima)}) a ${FOTO_LATO_MAX} px? Restano con lo stesso nome; sul Drive restano le copie grandi. Meglio fare prima un backup.`)) return;
+  let dopo = 0;
+  let fatte = 0;
+  for (const post of conFoto) {
+    const foto = [];
+    for (const f of post.foto) {
+      let nuova = f;
+      try {
+        const ridotta = await ridimensionaFoto(f);
+        if (ridotta.size < f.size * 0.9) nuova = new File([ridotta], f.name, { type: 'image/jpeg' });
+      } catch (err) {
+        console.error(err);
+      }
+      foto.push(nuova);
+      dopo += nuova.size;
+      stato.textContent = `Riduco… ${++fatte} di ${quante}`;
+    }
+    const attuale = posts.find((p) => p.id === post.id);
+    if (attuale && attuale.modificato === post.modificato && foto.some((f, i) => f !== post.foto[i])) await salvaPost({ ...post, foto });
+  }
+  await ricarica();
+  alert(`Fatto: da ${mb(prima)} a ${mb(dopo)}.`);
 }
 
 // Dà un nome alle foto appena aggiunte nel modulo; quelle che ce l'hanno restano com'erano.
@@ -3336,6 +3371,15 @@ function disegnaImpostazioni() {
       ...blocchiPesi.map(([g, righe]) => el('div', { className: 'pesi-gruppo' },
         el('h4', { textContent: conIcona(g.nome, nomeMostrato(g)) }), ...righe))),
     disegnaGiocoImpostazioni(),
+    el('section', { className: 'impostazione' },
+      el('h3', { textContent: '📷 Foto' }),
+      el('p', { className: 'nota', textContent: `Le foto nuove si salvano a ${FOTO_LATO_MAX} px sul lato lungo. Quelle salvate prima del 13 dicembre 2026 erano più grandi: qui si riducono anche loro, e il backup pesa circa la metà. Vale per questo dispositivo; sul Drive restano le copie grandi.` }),
+      el('button', {
+        type: 'button',
+        className: 'btn-secondario',
+        textContent: 'Riduci le foto',
+        onclick: (e) => { const b = e.currentTarget; b.disabled = true; riduciFoto(b).catch(mostraErrore).finally(() => { b.disabled = false; b.textContent = 'Riduci le foto'; }); },
+      })),
   );
 }
 
