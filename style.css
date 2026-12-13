@@ -1375,3 +1375,37 @@ body {
 .anello-tela { width: 100%; height: min(115vw, 470px); touch-action: none; border-radius: var(--raggio); background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--carta-piena) 70%, transparent), transparent 75%); }
 .anello-nota { margin: 0; text-align: center; }
 .anello .chips { justify-content: center; }
+
+/* ===================================================================
+   Gioco: punteggio di Oggi, livello, impostazioni
+   =================================================================== */
+.punteggio-oggi { margin: 4px 0 10px; border: 1px solid var(--bordo); border-radius: var(--raggio); background: var(--carta); padding: 8px 12px; font-size: 14px; }
+.punteggio-oggi summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; list-style: none; color: var(--testo-tenue); }
+.punteggio-oggi summary::-webkit-details-marker { display: none; }
+.punteggio-oggi summary strong { font-size: 20px; font-weight: 800; color: var(--tinta); }
+.punteggio-badge { margin-left: auto; font-size: 16px; }
+.punteggio-riga { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-top: 1px solid var(--bordo); }
+.punteggio-riga:first-of-type { margin-top: 6px; }
+.punteggio-riga.molt { font-weight: 700; }
+.punteggio-oggi .nota { margin: 6px 0 0; }
+
+.livello { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; font-weight: 700; }
+.livello-barra { flex: 1; height: 8px; border-radius: 4px; background: var(--bordo); overflow: hidden; }
+.livello-barra span { display: block; height: 100%; border-radius: 4px; background: var(--gradiente); }
+.livello-punti { font-variant-numeric: tabular-nums; color: var(--testo-tenue); font-weight: 600; }
+.riquadro-benessere .livello-barra { background: rgba(255, 255, 255, 0.22); }
+.riquadro-benessere .livello-barra span { background: #fff; }
+.riquadro-benessere .livello-punti { color: rgba(255, 255, 255, 0.85); }
+
+.gioco-titolo { margin: 8px 0 0; font-size: 13px; font-weight: 700; color: var(--testo-tenue); text-transform: uppercase; letter-spacing: 0.04em; }
+.gioco-gruppo summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
+.gioco-gruppo[open] summary { margin-bottom: 4px; }
+.gioco-gruppo.rientrato summary .voce-nome { padding-left: 16px; }
+.gioco-valore { font-size: 13px; color: var(--testo-tenue); }
+.bonus { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--bordo); border-radius: 12px; padding: 10px; }
+.bonus-testa { display: flex; align-items: center; gap: 6px; }
+.bonus-testa .campo-impostazione { flex: 1; padding: 6px 10px; }
+.bonus-icona { font-size: 22px; padding: 0 4px; }
+.bonus-regola { font-size: 14px; line-height: 2.1; }
+.bonus-regola select { max-width: 100%; border: 1px solid var(--bordo); border-radius: 8px; background: var(--carta-piena); color: var(--testo); padding: 3px 6px; font: inherit; }
+.bonus .peso-scelte { justify-content: flex-start; }

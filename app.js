@@ -2388,6 +2388,7 @@ $('pagina-oggi').addEventListener('touchend', (e) => {
 }, { passive: true });
 
 function disegnaOggi() {
+  riassuntiPronti = new Map();
   const data = giornoMostrato || oggi();
   const giornata = giornataDel(data);
   const scelte = giornata ? giornata.scelte : {};
@@ -2412,6 +2413,7 @@ function disegnaOggi() {
         })),
       el('button', { type: 'button', className: 'btn-testo', textContent: '›', ariaLabel: 'Giorno dopo', disabled: data >= oggi(), onclick: () => spostaGiorno(1) }),
     ),
+    disegnaPunteggioOggi(data),
     // Le sezioni vuote si vedono solo in Modifica, per poterci spostare dei gruppi.
     ...[...perSezione]
       .filter(([nome, gruppiSezione]) => gruppiSezione.length || (modificaGruppi && nome !== SEZIONE_ALTRO))
@@ -2536,6 +2538,160 @@ function benessereDi(riassunto) {
   return somma;
 }
 
+// ---------------------------------------------------------------------------
+// Il gioco: punti per quello che si fa, extra, moltiplicatori, livelli
+//
+// Il punteggio di un giorno = come sto (benessereDi, i voti) + quello che ho fatto. Quello che ho
+// fatto vale i punti scelti in Impostazioni (`impostazioniGruppi.gioco`), mai negativi (scelta di
+// Simone: niente punti tolti per i vizi):
+//   punti: { 'Gruppo': n, 'Gruppo/opzione': n }  per le opzioni dei gruppi a scelte e i conteggi;
+//          vale l'opzione, se no il gruppo, se no il gruppo in cui sta (0 = non conta)
+//   extra: { ricordo, foto, stella, evento, novita }  punti in più nel giorno
+//   bonus: [{ tipo, nome, icona, molt, ... }]  moltiplicano i punti fatti quando la regola vale:
+//     serie  { cosa, volte, giorni }   cosa fatta almeno `volte` volte negli ultimi `giorni` giorni
+//     fila   { cosa, giorni }          cosa fatta `giorni` giorni di fila, fino a quel giorno
+//     combo  { quante }                almeno `quante` cose con punti nello stesso giorno
+//     voto   { cosa: 'Gruppo/voce', almeno }  un voto almeno `almeno` passi sopra il normale
+//     stella {}                        giorno bello (★)
+//   `cosa` è 'Gruppo' (qualsiasi cosa del gruppo o dei gruppi dentro) o 'Gruppo/opzione'.
+//   I moltiplicatori attivi si sommano: ×1,5 e ×1,2 fanno ×1,7. Si moltiplicano solo i punti
+//   fatti, che non sono mai negativi: un giorno storto non peggiora.
+// Il livello viene dalla somma di tutti i punti fatti: dal livello n al n+1 ne servono 20 + 10 × (n − 1).
+// I nomi delle cose stanno solo nei dati: nel codice ci sono solo i tipi di regola.
+// ---------------------------------------------------------------------------
+
+const PUNTI_ATTIVITA = [0, 1, 2, 3];
+const MOLTIPLICATORI = [1.2, 1.5, 2, 3];
+const GIORNI_NOVITA = 30;
+const EXTRA = {
+  ricordo: '📝 Un ricordo scritto',
+  foto: '📷 Un ricordo con foto',
+  stella: '⭐ Giorno bello (★)',
+  evento: '🗓️ Un giorno con un evento',
+  novita: `✨ Una cosa che non facevi da ${GIORNI_NOVITA} giorni (ognuna)`,
+};
+const TIPI_BONUS = {
+  serie: { pulsante: '+ Serie', base: { nome: 'In forma', icona: '🔥', volte: 3, giorni: 7, molt: 1.5 } },
+  fila: { pulsante: '+ Di fila', base: { nome: 'Di fila', icona: '⚡', giorni: 3, molt: 1.5 } },
+  combo: { pulsante: '+ Combo', base: { nome: 'Combo', icona: '🎯', quante: 3, molt: 1.2 } },
+  voto: { pulsante: '+ Voto alto', base: { nome: 'Carico', icona: '💪', almeno: 2, molt: 1.2 } },
+  stella: { pulsante: '+ Giorno bello', base: { nome: 'Giorno bello', icona: '🌟', molt: 1.5 } },
+};
+
+const gioco = () => ({ punti: {}, extra: {}, bonus: [], ...((impostazioniGruppi && impostazioniGruppi.gioco) || {}) });
+const giocoAttivo = () => { const g = gioco(); return [...Object.values(g.punti), ...Object.values(g.extra)].some((p) => p > 0); };
+function cambiaGioco(modifica) {
+  salvaImpostazioni({ gioco: modifica(gioco()) });
+}
+
+// I riassunti dei giorni servono molte volte (serie, novità, livelli): si tengono finché non si
+// ridisegna una pagina, che svuota la memoria (le scelte potrebbero essere cambiate).
+let riassuntiPronti = new Map();
+function riassuntoSalvato(data) {
+  if (!riassuntiPronti.has(data)) riassuntiPronti.set(data, riassuntoDelGiorno(data));
+  return riassuntiPronti.get(data);
+}
+
+// Le cose fatte in un giorno, ognuna coi nomi con cui una regola può chiamarla.
+function coseFatte(data) {
+  const r = riassuntoSalvato(data);
+  const chiavi = (g, o) => [o === undefined ? null : g.nome + '/' + o, g.nome, genitoreDi(g) && genitoreDi(g).nome].filter(Boolean);
+  return [
+    ...r.fatte.map(([g, o]) => ({ gruppo: g, opzione: o, nome: o, chiavi: chiavi(g, o) })),
+    ...r.conteggi.filter(([, n]) => n > 0).map(([g]) => ({ gruppo: g, nome: g.nome, chiavi: chiavi(g) })),
+  ];
+}
+const haFatto = (data, cosa) => coseFatte(data).some((c) => c.chiavi.includes(cosa));
+
+function puntiDiCosa(gruppo, opzione) {
+  const { punti } = gioco();
+  const genitore = genitoreDi(gruppo);
+  for (const chiave of [opzione !== undefined && gruppo.nome + '/' + opzione, gruppo.nome, genitore && genitore.nome]) {
+    if (chiave && chiave in punti) return punti[chiave];
+  }
+  return 0;
+}
+
+function bonusAttivo(b, data, quanteConPunti) {
+  const ultimi = (n) => giorniTra(indietro(data, n - 1), data);
+  if (b.tipo === 'serie') return ultimi(b.giorni).filter((d) => haFatto(d, b.cosa)).length >= b.volte;
+  if (b.tipo === 'fila') return ultimi(b.giorni).every((d) => haFatto(d, b.cosa));
+  if (b.tipo === 'combo') return quanteConPunti >= b.quante;
+  if (b.tipo === 'stella') return giornataBella(data);
+  if (b.tipo === 'voto') {
+    const taglio = (b.cosa || '').indexOf('/');
+    const [gruppo, voce] = [b.cosa.slice(0, taglio), b.cosa.slice(taglio + 1)];
+    const trovato = riassuntoSalvato(data).voti.find(([g]) => g.nome === gruppo);
+    const coppia = trovato && trovato[1].find(([v]) => v === voce);
+    return !!coppia && puntiDi(coppia[1], trovato[0]) >= b.almeno;
+  }
+  return false;
+}
+
+// Il punteggio di un giorno, con tutto quello che serve per spiegarlo:
+//   { voti, righe: [[cosa, punti]], base, bonus: [regole attive], molt, fatto, totale }
+// totale è undefined per un giorno senza niente (né voti, né cose fatte, né giornata).
+function punteggioDi(data) {
+  const voti = benessereDi(riassuntoSalvato(data));
+  const g = gioco();
+  const righe = [];
+  const cose = coseFatte(data).map((c) => ({ ...c, punti: puntiDiCosa(c.gruppo, c.opzione) })).filter((c) => c.punti > 0);
+  for (const c of cose) righe.push([conIcona(c.nome), c.punti]);
+  const extra = (chiave, quante = 1) => { const p = (g.extra[chiave] || 0) * quante; if (p > 0) righe.push([EXTRA[chiave] + (quante > 1 ? ' × ' + quante : ''), p]); };
+  const delGiorno = posts.filter((p) => p.data === data);
+  if (delGiorno.length) extra('ricordo');
+  if (delGiorno.some((p) => p.foto.length)) extra('foto');
+  if (giornataBella(data)) extra('stella');
+  if (eventiDel(data).length) extra('evento');
+  if (g.extra.novita) {
+    const prima = giorniTra(indietro(data, GIORNI_NOVITA), giornoPrima(data));
+    const nuove = cose.filter((c) => !prima.some((d) => haFatto(d, c.chiavi[0]))).length;
+    if (nuove) extra('novita', nuove);
+  }
+  const base = somma(righe.map(([, p]) => p));
+  const bonus = base > 0 ? g.bonus.filter((b) => bonusAttivo(b, data, cose.length)) : [];
+  const molt = 1 + somma(bonus.map((b) => b.molt - 1));
+  const fatto = base * molt;
+  const vuoto = voti === undefined && !fatto && !giornataPiena(giornataDel(data));
+  return { voti, righe, base, bonus, molt, fatto, totale: vuoto ? undefined : (voti || 0) + fatto };
+}
+
+const scriviMolt = (m) => '×' + numeroLeggibile(arrotonda(m));
+const badgeBonus = (bonus) => bonus.map((b) => `${b.icona || '⚡'} ${b.nome} ${scriviMolt(b.molt)}`).join(' · ');
+
+// Il livello: { livello, punti (fatti nel livello), serve (per passare al prossimo), totale }
+function livelloAttuale() {
+  const date = [...giornate.map((g) => g.data), ...posts.map((p) => p.data)];
+  let punti = date.length ? somma(giorniTra(date.reduce((a, b) => (a < b ? a : b)), oggi()).map((d) => punteggioDi(d).fatto)) : 0;
+  const totale = punti;
+  let livello = 1;
+  let serve = 20;
+  while (punti >= serve) { punti -= serve; livello++; serve = 20 + 10 * (livello - 1); }
+  return { livello, punti, serve, totale };
+}
+
+function barraLivello() {
+  const { livello, punti, serve } = livelloAttuale();
+  return el('div', { className: 'livello' },
+    el('span', { className: 'livello-nome', textContent: `🎮 Livello ${livello}` }),
+    el('div', { className: 'livello-barra' }, el('span', { style: `width: ${Math.min(100, (punti / serve) * 100)}%` })),
+    el('span', { className: 'livello-punti', textContent: `${numeroLeggibile(Math.floor(punti))}/${serve}` }));
+}
+
+// Il punteggio del giorno in Oggi: chiuso il numero e i bonus attivi, aperto da cosa viene.
+function disegnaPunteggioOggi(data) {
+  if (!giocoAttivo()) return '';
+  const p = punteggioDi(data);
+  return el('details', { className: 'punteggio-oggi' },
+    el('summary', {},
+      el('strong', { className: 'tinta', style: `--n: ${colorePunti(p.totale || 0)}`, textContent: scriviPunti(p.totale || 0) }),
+      el('span', { textContent: ` come stai ${scriviPunti(p.voti || 0)} · fatto ${scriviPunti(p.fatto)}` }),
+      p.bonus.length ? el('span', { className: 'punteggio-badge', textContent: p.bonus.map((b) => b.icona || '⚡').join('') }) : ''),
+    ...p.righe.map(([cosa, punti]) => el('div', { className: 'punteggio-riga' }, el('span', { textContent: cosa }), el('span', { textContent: '+' + punti }))),
+    ...p.bonus.map((b) => el('div', { className: 'punteggio-riga molt' }, el('span', { textContent: `${b.icona || '⚡'} ${b.nome}` }), el('span', { textContent: scriviMolt(b.molt) }))),
+    p.righe.length ? '' : el('p', { className: 'nota', textContent: 'Ancora niente che vale punti: li scegli in Impostazioni → Gioco.' }));
+}
+
 // "+3", "−2", "0"; e il colore: dal rosso (−8 e sotto) al verde (+8 e sopra), 0 nel mezzo.
 const scriviPunti = (p) => (p > 0 ? '+' : '') + numeroLeggibile(arrotonda(p)).replace('-', '−');
 const colorePunti = (p) => Math.min(9, Math.max(1, 5 + p / 2));
@@ -2577,7 +2733,7 @@ function giorniDelPeriodo(periodo, fine) {
 // Tutto quello che serve alla Home per dei giorni: per gruppo, i numeri, i conteggi e
 // le volte di ogni opzione; il benessere di ogni giorno; ricordi e giorni registrati.
 function statistiche(giorni) {
-  const riassunti = giorni.map(riassuntoDelGiorno);
+  const riassunti = giorni.map(riassuntoSalvato);
   const s = { giorni, riassunti, numeri: new Map(), conteggi: new Map(), volte: new Map() };
   const aggiungi = (mappa, chiave, valori) => mappa.set(chiave, [...(mappa.get(chiave) || []), ...valori]);
   for (const r of riassunti) {
@@ -2589,9 +2745,10 @@ function statistiche(giorni) {
       s.volte.get(g).set(o, (s.volte.get(g).get(o) || 0) + 1);
     }
   }
-  // Un valore per giorno: un giorno in cui si è segnato qualcosa, ma nessun voto, vale 0;
-  // uno in cui non si è segnato niente resta vuoto (undefined).
-  s.benessere = riassunti.map((r, i) => benessereDi(r) ?? (giornataPiena(giornataDel(giorni[i])) ? 0 : undefined));
+  // Un valore per giorno: come sto più quello che ho fatto (vedi punteggioDi). Un giorno in cui si
+  // è segnato qualcosa, ma nessun voto, vale quello che si è fatto; uno senza niente resta vuoto.
+  s.punteggi = giorni.map(punteggioDi);
+  s.benessere = s.punteggi.map((p) => p.totale);
   const delPeriodo = posts.filter((p) => p.data >= giorni[0] && p.data <= giorni[giorni.length - 1]);
   s.post = delPeriodo;
   s.registrati = giorni.filter((d) => giornataPiena(giornataDel(d)) || delPeriodo.some((p) => p.data === d)).length;
@@ -2850,6 +3007,7 @@ function disegnaScomparti(s, prima) {
 }
 
 function disegnaHome() {
+  riassuntiPronti = new Map();
   const adesso = oggi();
   const ieri = giornoPrima(adesso);
   const periodo = periodoHome;
@@ -2860,16 +3018,20 @@ function disegnaHome() {
 
   // Il riquadro del benessere: nella settimana il numero di ieri, negli altri periodi la media.
   const numero = settimana ? s.benessere[s.benessere.length - 1] : benessereMedio(s);
+  const conGioco = giocoAttivo();
+  const ultimo = s.punteggi[s.punteggi.length - 1];
+  const spiegaIeri = conGioco && numero !== undefined
+    ? ` · come stai ${scriviPunti(ultimo.voti || 0)}, fatto ${scriviPunti(ultimo.fatto)}${ultimo.bonus.length ? ' · ' + badgeBonus(ultimo.bonus) : ''}` : '';
   const benessere = riquadro({
-    icona: '✨',
-    nome: 'Benessere',
+    icona: conGioco ? '🎮' : '✨',
+    nome: conGioco ? 'Punteggio di vita' : 'Benessere',
     valore: numero === undefined ? '–' : scriviPunti(numero),
     voto: numero === undefined ? undefined : colorePunti(numero),
-    nota: settimana ? 'ieri' : `in media · ${freccia(numero, benessereMedio(prima)) || 'prima non c\'erano voti'}`,
+    nota: settimana ? 'ieri' + spiegaIeri : `in media · ${freccia(numero, benessereMedio(prima)) || 'prima non c\'erano voti'}`,
     largo: true,
     classe: 'riquadro-benessere', // in style.css ha il gradiente
     onclick: settimana ? () => apriGiorno(ieri) : undefined,
-  }, graficoBenessere(colonneDelPeriodo(periodo, s)));
+  }, graficoBenessere(colonneDelPeriodo(periodo, s)), conGioco ? barraLivello() : '');
 
   const lungo = (data, opzioni) => new Date(data + 'T00:00').toLocaleDateString('it-IT', opzioni);
   $('pagina-home').replaceChildren(
@@ -2980,7 +3142,141 @@ function mostraBlocco() {
   $('blocco').hidden = false;
 }
 
+// La sezione Gioco delle Impostazioni: punti, extra, moltiplicatori. I gruppi aperti restano
+// aperti quando la pagina si ridisegna dopo un tocco.
+const giocoAperti = new Set();
+
+function sceltaTendina(opzioni, valore, cambia) {
+  const tendina = el('select', { onchange: (e) => cambia(e.target.value) },
+    ...opzioni.map(([v, scritta]) => el('option', { value: String(v), textContent: scritta })));
+  tendina.value = String(valore);
+  return tendina;
+}
+const numeriDa = (da, a, scritta = (n) => String(n)) => Array.from({ length: a - da + 1 }, (_, i) => [da + i, scritta(da + i)]);
+
+// Le cose che una regola può guardare: ogni gruppo a scelte o conteggio, e le sue opzioni.
+function coseDaScegliere() {
+  return gruppiInOrdine().filter((g) => g.tipo !== 'scala' && g.nome !== GRUPPO_UMORE).flatMap((g) => [
+    [g.nome, (genitoreDi(g) ? '  ' : '') + (g.tipo ? conIcona(g.nome) : `${conIcona(g.nome)} (qualsiasi)`)],
+    ...(g.tipo || g.ricerca ? [] : g.opzioni.filter((o) => !stessoNome(o, NIENTE)).map((o) => [g.nome + '/' + o, '    ' + conIcona(o)])),
+  ]);
+}
+const votiDaScegliere = () => gruppiAttuali().filter((g) => g.tipo === 'scala' && normaleDi(g) !== undefined)
+  .flatMap((g) => g.opzioni.filter((v) => !eNumero(g, v)).map((v) => [g.nome + '/' + v, conIcona(v)]));
+
+function chipPunti(attivo, cambia, etichetta) {
+  return el('div', { className: 'peso-scelte' }, ...PUNTI_ATTIVITA.map((n) => el('button', {
+    type: 'button',
+    className: 'chip' + (attivo === n ? ' attivo' : ''),
+    textContent: n ? '+' + n : '0',
+    ariaLabel: `${etichetta}: ${n}`,
+    onclick: () => cambia(n),
+  })));
+}
+
+function cambiaPunti(chiave, n, ereditato) {
+  cambiaGioco((g) => {
+    const punti = { ...g.punti };
+    if (n === ereditato) delete punti[chiave];
+    else punti[chiave] = n;
+    return { ...g, punti };
+  });
+}
+
+function cambiaBonus(i, cambi) {
+  cambiaGioco((g) => ({ ...g, bonus: g.bonus.map((b, k) => (k === i ? { ...b, ...cambi } : b)) }));
+}
+
+function disegnaBonus(b, i) {
+  const cose = coseDaScegliere();
+  const tendinaCosa = (elenco) => sceltaTendina(elenco, b.cosa, (cosa) => cambiaBonus(i, { cosa }));
+  const numero = (campo, da, a, scritta) => sceltaTendina(numeriDa(da, a, scritta), b[campo], (v) => cambiaBonus(i, { [campo]: Number(v) }));
+  const regola = {
+    serie: () => [tendinaCosa(cose), ' almeno ', numero('volte', 1, 14), ' volte negli ultimi ', numero('giorni', 2, 30), ' giorni'],
+    fila: () => [tendinaCosa(cose), ' per ', numero('giorni', 2, 30), ' giorni di fila'],
+    combo: () => ['almeno ', numero('quante', 2, 8), ' cose con punti nello stesso giorno'],
+    voto: () => [tendinaCosa(votiDaScegliere()), ' almeno ', numero('almeno', 1, 6, (n) => '+' + n), ' sopra il normale'],
+    stella: () => ['quando il giorno ha la stella ★'],
+  }[b.tipo];
+  return el('div', { className: 'bonus' },
+    el('div', { className: 'bonus-testa' },
+      el('button', {
+        type: 'button',
+        className: 'btn-testo bonus-icona',
+        textContent: b.icona || '⚡',
+        ariaLabel: 'Cambia icona',
+        onclick: () => { const icona = prompt('Icona (un\'emoji)', b.icona || ''); if (icona !== null) cambiaBonus(i, { icona: icona.trim() }); },
+      }),
+      el('input', { type: 'text', className: 'campo-impostazione', value: b.nome, onchange: (e) => cambiaBonus(i, { nome: e.target.value.trim() || TIPI_BONUS[b.tipo].base.nome }) }),
+      el('button', {
+        type: 'button',
+        className: 'btn-testo',
+        textContent: '×',
+        ariaLabel: 'Togli',
+        onclick: () => { if (confirm(`Togliere "${b.nome}"?`)) cambiaGioco((g) => ({ ...g, bonus: g.bonus.filter((_, k) => k !== i) })); },
+      })),
+    el('div', { className: 'bonus-regola' }, ...(regola ? regola() : [])),
+    el('div', { className: 'peso-scelte' }, ...MOLTIPLICATORI.map((m) => el('button', {
+      type: 'button',
+      className: 'chip' + (b.molt === m ? ' attivo' : ''),
+      textContent: scriviMolt(m),
+      onclick: () => cambiaBonus(i, { molt: m }),
+    }))));
+}
+
+function nuovoBonus(tipo) {
+  const prima = tipo === 'voto' ? votiDaScegliere()[0] : coseDaScegliere()[0];
+  cambiaGioco((g) => ({ ...g, bonus: [...g.bonus, { tipo, ...TIPI_BONUS[tipo].base, ...(prima ? { cosa: prima[0] } : {}) }] }));
+}
+
+function disegnaGiocoImpostazioni() {
+  const g = gioco();
+  const ieri = punteggioDi(giornoPrima(oggi()));
+  const gruppi = gruppiInOrdine().filter((x) => x.tipo !== 'scala' && x.nome !== GRUPPO_UMORE);
+  const blocchi = gruppi.map((gruppo) => {
+    const genitore = genitoreDi(gruppo);
+    const delGenitore = genitore && genitore.nome in g.punti ? g.punti[genitore.nome] : 0;
+    const delGruppo = puntiDiCosa(gruppo);
+    const opzioni = gruppo.tipo || gruppo.ricerca ? [] : gruppo.opzioni.filter((o) => !stessoNome(o, NIENTE));
+    const dettagli = el('details', { className: 'pesi-gruppo gioco-gruppo' + (genitore ? ' rientrato' : ''), open: giocoAperti.has(gruppo.nome) },
+      el('summary', {},
+        el('span', { className: 'voce-nome', textContent: conIcona(gruppo.nome, nomeMostrato(gruppo)) }),
+        el('span', { className: 'gioco-valore', textContent: delGruppo ? '+' + delGruppo : opzioni.some((o) => puntiDiCosa(gruppo, o)) ? 'a scelta' : '0' })),
+      el('div', { className: 'peso' },
+        el('span', { className: 'voce-nome', textContent: gruppo.tipo ? 'Ogni giorno con almeno 1' : opzioni.length ? 'Ogni cosa del gruppo' : 'Ognuna' }),
+        chipPunti(delGruppo, (n) => cambiaPunti(gruppo.nome, n, delGenitore), gruppo.nome)),
+      ...opzioni.map((o) => el('div', { className: 'peso rientrato' },
+        el('span', { className: 'voce-nome', textContent: conIcona(o) }),
+        chipPunti(puntiDiCosa(gruppo, o), (n) => cambiaPunti(gruppo.nome + '/' + o, n, delGruppo), o))));
+    dettagli.addEventListener('toggle', () => giocoAperti[dettagli.open ? 'add' : 'delete'](gruppo.nome));
+    return dettagli;
+  });
+  return el('section', { className: 'impostazione' },
+    el('h3', { textContent: '🎮 Gioco' }),
+    el('p', { className: 'nota', textContent: 'Il punteggio di vita di un giorno è come stai (i voti, qui sopra) più quello che hai fatto. Scegli quanto vale ogni cosa (mai meno di zero), i punti extra e i moltiplicatori: quando la loro regola vale, moltiplicano i punti fatti in quel giorno, e più moltiplicatori insieme si sommano (×1,5 e ×1,2 fanno ×1,7). Tutti i punti fatti si accumulano nei livelli.' }),
+    el('p', { className: 'impostazione-anteprima' }, 'Ieri: come stai ', el('strong', { textContent: scriviPunti(ieri.voti || 0) }),
+      ', fatto ', el('strong', { textContent: scriviPunti(ieri.fatto) }),
+      ieri.bonus.length ? ` (${badgeBonus(ieri.bonus)})` : ''),
+    giocoAttivo() ? barraLivello() : '',
+    el('h4', { className: 'gioco-titolo', textContent: 'Punti per quello che fai' }),
+    ...blocchi,
+    el('h4', { className: 'gioco-titolo', textContent: 'Punti extra' }),
+    ...Object.entries(EXTRA).map(([chiave, scritta]) => el('div', { className: 'peso' },
+      el('span', { className: 'voce-nome', textContent: scritta }),
+      chipPunti(g.extra[chiave] || 0, (n) => cambiaGioco((x) => ({ ...x, extra: { ...x.extra, [chiave]: n } })), scritta))),
+    el('h4', { className: 'gioco-titolo', textContent: 'Moltiplicatori' }),
+    g.bonus.length ? '' : el('p', { className: 'nota', textContent: 'Nessuno per ora. Per esempio "In forma": sport almeno 3 volte in 7 giorni, ×1,5.' }),
+    ...g.bonus.map(disegnaBonus),
+    el('div', { className: 'chips' }, ...Object.entries(TIPI_BONUS).map(([tipo, { pulsante }]) => el('button', {
+      type: 'button',
+      className: 'btn-secondario',
+      textContent: pulsante,
+      onclick: () => nuovoBonus(tipo),
+    }))));
+}
+
 function disegnaImpostazioni() {
+  riassuntiPronti = new Map();
   const ieri = giornoPrima(oggi());
   const benessereIeri = benessereDi(riassuntoDelGiorno(ieri));
   // I pesi per gruppo principale: le sue voci e quelle dei gruppi che ha dentro, se stanno nel benessere.
@@ -3039,6 +3335,7 @@ function disegnaImpostazioni() {
           : el('strong', { className: 'tinta', style: `--n: ${colorePunti(benessereIeri)}; color: var(--tinta)`, textContent: scriviPunti(benessereIeri) })),
       ...blocchiPesi.map(([g, righe]) => el('div', { className: 'pesi-gruppo' },
         el('h4', { textContent: conIcona(g.nome, nomeMostrato(g)) }), ...righe))),
+    disegnaGiocoImpostazioni(),
   );
 }
 
