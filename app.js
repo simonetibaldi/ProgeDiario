@@ -3113,6 +3113,24 @@ function cambiaPeso(gruppo, voce, peso) {
 const CIFRE_PIN = 4;
 let pinScritto = '';
 
+// Il PIN si chiede quando il diario si apre davvero, non quando la pagina si ricarica poco dopo
+// essere stata usata: il rinnovo di Drive, o il gesto "indietro" che finisce su una pagina di
+// Google rimasta nella cronologia (non si può togliere: il browser decide cosa tiene). Per questo
+// sessionStorage, che resta finché resta aperta la scheda o l'app, ricorda l'ultimo momento in cui
+// il diario era sbloccato; entro MINUTI_SENZA_PIN la pagina che si ricarica non lo chiede.
+// Chiudendo l'app (o dopo una pausa più lunga, se iOS la ricarica) il PIN torna.
+const CHIAVE_SBLOCCO = 'diario.sbloccato';
+const MINUTI_SENZA_PIN = 10;
+let sbloccato = false; // diventa vero dopo il PIN giusto, o all'apertura se il PIN non serve
+function ricordaSblocco() {
+  if (!sbloccato) return;
+  try { sessionStorage.setItem(CHIAVE_SBLOCCO, String(Date.now())); } catch { /* il PIN si chiederà */ }
+}
+function sbloccatoDaPoco() {
+  try { return Date.now() - Number(sessionStorage.getItem(CHIAVE_SBLOCCO) || 0) < MINUTI_SENZA_PIN * 60000; } catch { return false; }
+}
+window.addEventListener('pagehide', ricordaSblocco);
+
 async function improntaDi(sale, pin) {
   const byte = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sale + ':' + pin));
   return [...new Uint8Array(byte)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -3153,6 +3171,8 @@ function mostraBlocco() {
     const { sale, impronta } = impostazioniGruppi.pin;
     if (await improntaDi(sale, pinScritto) === impronta) {
       $('blocco').hidden = true;
+      sbloccato = true;
+      ricordaSblocco();
       document.removeEventListener('keydown', tastiera);
       riprendiBozza();
       return;
@@ -3912,8 +3932,19 @@ async function scegliDeposito() {
   return driveCollegato() ? depositoDrive : null;
 }
 
+// Drive scollegato davvero: Google ha detto di no al rinnovo (succede circa ogni 7 giorni, finché
+// il progetto Google è in prova), o il permesso è scaduto da più di ORE_AVVISO_DRIVE ore. Allora
+// compare la barra in cima, che si tocca per ricollegare; senza rete per poco non compare.
+const ORE_AVVISO_DRIVE = 6;
+function driveDaRicollegare() {
+  if (!driveCollegato() || deposito === depositoMac || driveTokenValido()) return false;
+  const stato = driveStato();
+  return !!stato.daRicollegare || (stato.scade || 0) < Date.now() - ORE_AVVISO_DRIVE * 3600000;
+}
+
 function mostraStatoDeposito(testo) {
   $('cartella-stato').textContent = testo;
+  $('avviso-drive').hidden = !driveDaRicollegare();
   // Il pulsante serve la prima volta e quando Google chiede di confermare di nuovo.
   $('btn-drive').hidden = !driveDisponibile() || deposito === depositoMac || driveTokenValido();
   $('btn-drive').textContent = driveCollegato() ? 'Ricollega Google Drive' : 'Collega Google Drive';
@@ -4234,9 +4265,11 @@ $('campo-foto').addEventListener('change', async (e) => {
 
 // Tornando sul diario da un'altra app o scheda ci si riallinea col deposito.
 document.addEventListener('visibilitychange', () => {
+  ricordaSblocco(); // sia uscendo sia tornando: un rinnovo di Drive subito dopo non chiede il PIN
   if (document.visibilityState === 'visible' && !$('dlg-post').open) codaCopia = codaCopia.then(sincronizza);
 });
 $('btn-drive').onclick = () => driveAccedi(true);
+$('avviso-drive').onclick = () => { if (!$('dlg-post').open) driveAccedi(true); };
 $('btn-cartella').onclick = () => apriCartella().catch(mostraErrore);
 $('btn-chiudi-cartella').onclick = () => $('dlg-cartella').close();
 
@@ -4293,6 +4326,11 @@ disegnaMenu();
 mostraPagina('home');
 // Finché non si sa se c'è un PIN la pagina resta nascosta (classe in-apertura, in index.html).
 ricarica()
-  .then(() => { if (pinAttivo()) mostraBlocco(); else riprendiBozza(); })
+  .then(() => {
+    if (pinAttivo() && !sbloccatoDaPoco()) { mostraBlocco(); return; }
+    sbloccato = true;
+    ricordaSblocco();
+    riprendiBozza();
+  })
   .catch(mostraErrore)
   .finally(() => document.body.classList.remove('in-apertura'));
