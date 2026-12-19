@@ -84,6 +84,10 @@ async function salvaPost(post) {
 // Dal 13 dicembre 2026 (prima 1600 e 0.85): circa metà del peso, sul telefono quasi uguale.
 const FOTO_LATO_MAX = 1280;
 const FOTO_QUALITA = 0.75;
+// Dal 18 dicembre 2026 le foto nuove vanno sul deposito (Drive) in una copia grande, che il
+// diario non tiene: vedi "Le copie grandi", nella sezione del deposito.
+const FOTO_GRANDE_LATO = 2560;
+const FOTO_GRANDE_QUALITA = 0.85;
 
 const $ = (id) => document.getElementById(id);
 
@@ -140,13 +144,13 @@ function dataLeggibile(data) {
   });
 }
 
-// Riduce la foto a FOTO_LATO_MAX sul lato lungo e la converte in JPEG.
-function ridimensionaFoto(file) {
+// Riduce la foto a FOTO_LATO_MAX (o a `lato`) sul lato lungo e la converte in JPEG.
+function ridimensionaFoto(file, lato = FOTO_LATO_MAX, qualita = FOTO_QUALITA) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const scala = Math.min(1, FOTO_LATO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
+      const scala = Math.min(1, lato / Math.max(img.naturalWidth, img.naturalHeight));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.naturalWidth * scala);
       canvas.height = Math.round(img.naturalHeight * scala);
@@ -155,7 +159,7 @@ function ridimensionaFoto(file) {
       canvas.toBlob(
         (blob) => (blob ? resolve(blob) : reject(new Error('Conversione foto fallita'))),
         'image/jpeg',
-        FOTO_QUALITA,
+        qualita,
       );
     };
     img.onerror = () => {
@@ -554,6 +558,7 @@ function cambiaVistaDiario(vista) {
   vistaDiario = vista;
   $('filtri').hidden = paginaAttuale !== 'diario' || vista !== 'griglia'; // i tag valgono per i ricordi
   disegnaTimeline();
+  calendarioInFondo();
   const pagina = $('timeline');
   pagina.classList.remove('entra-da-destra', 'entra-da-sinistra');
   void pagina.offsetWidth;
@@ -3530,7 +3535,7 @@ function disegnaImpostazioni() {
     disegnaGiocoImpostazioni(),
     el('section', { className: 'impostazione' },
       el('h3', { textContent: '📷 Foto' }),
-      el('p', { className: 'nota', textContent: `Le foto nuove si salvano a ${FOTO_LATO_MAX} px sul lato lungo. Quelle salvate prima del 13 dicembre 2026 erano più grandi: qui si riducono anche loro, e il backup pesa circa la metà. Vale per questo dispositivo; sul Drive restano le copie grandi.` }),
+      el('p', { className: 'nota', textContent: `Le foto nuove si salvano a ${FOTO_LATO_MAX} px sul lato lungo (sul Drive va una copia a ${FOTO_GRANDE_LATO} px). Quelle salvate prima del 13 dicembre 2026 erano più grandi: qui si riducono anche loro, e il backup pesa circa la metà. Vale per questo dispositivo; sul Drive restano le copie grandi.` }),
       el('button', {
         type: 'button',
         className: 'btn-secondario',
@@ -3572,6 +3577,7 @@ function mostraPagina(pagina) {
   $('btn-nuovo').hidden = pagina !== 'diario';
   disegnaPagina();
   window.scrollTo(0, 0);
+  calendarioInFondo();
 }
 
 // Quello che succede toccando una pagina nella barra o nel menu.
@@ -3781,9 +3787,18 @@ function disegnaCalendario() {
     if (!delGiorno.has(p.data)) delGiorno.set(p.data, []);
     delGiorno.get(p.data).push(p);
   }
+  // Dal mese più vecchio in alto a quello corrente in fondo, dove si apre (calendarioInFondo):
+  // salendo si va indietro nel tempo e i giorni calano, senza salti tra la fine di un mese e
+  // l'inizio dell'altro (scelta di Simone del 18 dicembre 2026).
   const mesi = [];
-  for (let i = 0; i <= Math.max(0, mesiDalPrimo); i++) mesi.push(disegnaMese(adesso.getFullYear(), adesso.getMonth() - i, delGiorno));
+  for (let i = Math.max(0, mesiDalPrimo); i >= 0; i--) mesi.push(disegnaMese(adesso.getFullYear(), adesso.getMonth() - i, delGiorno));
   return el('div', { className: 'calendario' }, ...mesi);
+}
+
+// Il calendario si apre in fondo, sul mese corrente.
+function calendarioInFondo() {
+  if (paginaAttuale !== 'diario' || vistaDiario !== 'calendario') return;
+  requestAnimationFrame(() => window.scrollTo(0, document.documentElement.scrollHeight));
 }
 
 // mese può uscire da 0-11 (per esempio -3): Date lo riporta nell'anno giusto.
@@ -4091,6 +4106,67 @@ function mostraStatoDeposito(testo) {
 // (prima le foto, così un ricordo salvato non ne nomina mai una che non c'è) e prende
 // quelli nuovi o modificati altrove. Vince sempre il `modificato` più recente; le
 // eliminazioni viaggiano come segnaposto, quindi vale la stessa regola.
+// Le copie grandi. Una foto scelta nel modulo si salva in due copie: quella piccola
+// (FOTO_LATO_MAX) va nel diario e nel backup, quella grande (FOTO_GRANDE_LATO) aspetta in un
+// database a parte, `diario-grandi`, finché la sincronizzazione non la carica sul deposito al
+// posto della piccola, con lo stesso nome; poi si butta. Le foto che arrivano dal deposito si
+// riducono prima di entrare nel diario. Le copie di foto mai salvate in un ricordo (modulo
+// annullato, foto tolta) si buttano dopo GIORNI_COPIE_GRANDI giorni.
+const GIORNI_COPIE_GRANDI = 3;
+const dbGrandi = new Promise((resolve, reject) => {
+  const req = indexedDB.open('diario-grandi', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('foto');
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+async function fotoGrandi(modo, operazione) {
+  const db = await dbGrandi;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('foto', modo);
+    const req = operazione(tx.objectStore('foto'));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+// Senza la copia grande la foto va sul deposito piccola, come prima: per questo gli errori non fermano niente.
+async function conservaGrande(file, nome) {
+  try {
+    const dati = await (await ridimensionaFoto(file, FOTO_GRANDE_LATO, FOTO_GRANDE_QUALITA)).arrayBuffer();
+    await fotoGrandi('readwrite', (st) => st.put({ nome, dati, quando: Date.now() }, nome));
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+// Le copie in attesa, per nome: { nome, dati, quando }.
+async function copieGrandi() {
+  try {
+    return new Map((await fotoGrandi('readonly', (st) => st.getAll())).map((c) => [c.nome, c]));
+  } catch (err) {
+    console.error(err);
+    return new Map();
+  }
+}
+
+// Butta le copie già sul deposito e quelle rimaste senza ricordo da qualche giorno.
+async function pulisciGrandi(grandi, presenti, nelDiario) {
+  const vecchie = Date.now() - GIORNI_COPIE_GRANDI * 86400000;
+  const via = [...grandi].filter(([nome, c]) => presenti.has(nome) || (!nelDiario.has(nome) && c.quando < vecchie)).map(([nome]) => nome);
+  for (const nome of via) await fotoGrandi('readwrite', (st) => st.delete(nome));
+}
+
+// Una foto scaricata dal deposito entra nel diario ridotta, se ridurla serve (come in riduciFoto).
+async function perIlDiario(blob) {
+  try {
+    const ridotta = await ridimensionaFoto(blob);
+    if (ridotta.size < blob.size * 0.9) return ridotta;
+  } catch (err) {
+    console.error(err);
+  }
+  return blob;
+}
+
 async function sincronizza() {
   deposito = await scegliDeposito();
   if (!deposito) {
@@ -4117,10 +4193,13 @@ async function sincronizza() {
     const presenti = await deposito.elencoFoto();
     const fotoMancanti = tutte.filter((f) => !presenti.has(f.name));
     if (fotoMancanti.length) mostraStatoDeposito(`Copio ${nFoto(fotoMancanti.length)} ${deposito.dove}…`);
+    const grandi = await copieGrandi();
     for (const f of fotoMancanti) {
-      await deposito.caricaFoto(f);
+      const grande = grandi.get(f.name);
+      await deposito.caricaFoto(grande ? new File([grande.dati], f.name, { type: 'image/jpeg' }) : f);
       presenti.add(f.name);
     }
+    await pulisciGrandi(grandi, presenti, new Set(tutte.map((f) => f.name)));
 
     const salvati = await deposito.elencoRicordi(); // { id: modificato }
     for (const p of qui) {
@@ -4134,7 +4213,7 @@ async function sincronizza() {
       const ricordo = await deposito.leggiRicordo(id);
       await salvaPost(ricordo.eliminato
         ? { id: ricordo.id, eliminato: true, modificato: ricordo.modificato }
-        : await daSalvato(ricordo, (nome) => deposito.leggiFoto(nome)));
+        : await daSalvato(ricordo, async (nome) => perIlDiario(await deposito.leggiFoto(nome))));
       presi++;
     }
     mostraStatoDeposito(posts.length
@@ -4391,7 +4470,10 @@ $('campo-foto').addEventListener('change', async (e) => {
   e.target.value = '';
   for (const file of files) {
     try {
-      formFoto.push(await ridimensionaFoto(file));
+      // Il nome si dà subito, così la copia grande e la bozza sanno di quale foto si parla.
+      const nome = `${$('campo-data').value || oggi()}_${nuovoId()}.jpg`;
+      formFoto.push(new File([await ridimensionaFoto(file)], nome, { type: 'image/jpeg' }));
+      await conservaGrande(file, nome);
     } catch (err) {
       mostraErrore(err);
     }
